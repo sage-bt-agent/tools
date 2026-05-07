@@ -8,10 +8,14 @@ Reads your local Claude Code transcripts in `~/.claude/projects/` and reports to
 
 ### Quick run (no install)
 
-**Who burned today's tokens?** (most common question — projects and sessions in one report, since local midnight):
+**Who burned today's tokens?** (most common question — projects and sessions in one report, since local midnight). Pass `--tz` if you want the day boundaries computed in a specific timezone instead of system local:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --today
+# Today, in Mountain Time (handles DST automatically)
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --today --tz America/Denver
+
+# Yesterday only — exactly the previous day in MT, nothing from today
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --yesterday --tz America/Denver
 ```
 
 All-time per-project totals:
@@ -23,17 +27,23 @@ curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit
 Other useful drills (args go *after* `python3 -`):
 
 ```bash
-# yesterday's whodunit
-curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --since yesterday --whodunit
+# Last 7 days as a daily timeline, MT day boundaries
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --since 7d --by-day --tz America/Denver
 
-# last 7 days as a daily timeline
-curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --since 7d --by-day
-
-# top 10 most expensive sessions ever
+# Top 10 most expensive sessions ever
 curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --top-sessions 10
 
-# dump every assistant message as CSV for a spreadsheet
-curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --csv > spend.csv
+# A specific window, MT
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --since "2026-05-06 14:00" --until "2026-05-06 18:00" --tz America/Denver --whodunit
+
+# Dump every assistant message as CSV for a spreadsheet (UTC + local timestamps)
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --csv --tz America/Denver > spend.csv
+```
+
+**Cache busting after script updates.** GitHub's `raw.githubusercontent.com` caches per-edge for up to 5 minutes. If you just updated the script and the client is hitting an old version, append a query string:
+
+```bash
+curl -fsSL "https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py?$(date +%s)" | python3 - --today --tz America/Denver
 ```
 
 ### Save locally for repeated use
@@ -67,16 +77,23 @@ TOTAL: $5,925.65 ...
 ### Options
 
 ```
---today            Shortcut for --since today and the whodunit report.
-                   Answers: who burned today's tokens?
+--today            Shortcut for --since today + whodunit report.
+--yesterday        Shortcut for --since yesterday --until today + whodunit report.
+                   Yesterday only, nothing from today.
 --whodunit         Combined per-project + per-session view in one report.
-                   Pair with any --since to scope the window.
+                   Pair with any --since/--until to scope the window.
 --since <when>     Filter messages on/after this point. Accepts:
                    - ISO date or datetime (2026-05-01, 2026-05-01T14:00)
                    - relative (1d, 12h, 30m)
-                   - 'today' or 'yesterday' (local midnight)
+                   - 'today' or 'yesterday'
+--until <when>     Filter messages strictly before this point. Same formats.
+--tz <zone>        Timezone for 'today'/'yesterday', naive ISO inputs,
+                   day grouping, and displayed times. Accepts:
+                   - IANA name: America/Denver, America/New_York, UTC
+                   - UTC offset: -7, -07:00, +05:30
+                   Defaults to system local.
 --project <name>   Substring filter on the project folder name.
 --by-day           Daily timeline instead of per-project.
 --top-sessions N   Top N most expensive sessions across all projects.
---csv              Per-message CSV dump to stdout.
+--csv              Per-message CSV dump to stdout (with both UTC + local timestamps).
 ```

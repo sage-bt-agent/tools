@@ -100,34 +100,97 @@ def project_label(folder_name: str) -> str:
     return "/" + s.replace("-", "/")
 
 
-def parse_since(value: str | None) -> datetime | None:
+def resolve_tz(tz_name: str | None):
+    """Return a tzinfo for the given name. None => system local."""
+    if not tz_name:
+        return None
+    s = tz_name.strip()
+    # UTC offset like -7, -7:00, -0700, +05:30
+    m = re.fullmatch(r"([+-])(\d{1,2}):?(\d{2})?", s)
+    if m:
+        sign = 1 if m.group(1) == "+" else -1
+        hours = int(m.group(2))
+        mins = int(m.group(3)) if m.group(3) else 0
+        return timezone(timedelta(minutes=sign * (hours * 60 + mins)))
+    # IANA name (America/Denver, UTC, etc.)
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(s)
+    except Exception as e:
+        print(f"error: cannot resolve --tz {tz_name!r}: {e}\n"
+              f"hint: use an IANA name like 'America/Denver' or a UTC offset like '-7' or '-07:00'",
+              file=sys.stderr)
+        sys.exit(2)
+
+
+def parse_when(value: str | None, tz=None) -> datetime | None:
+    """Parse --since / --until value into a UTC-aware datetime. tz applies to
+    'today'/'yesterday' and naive ISO inputs."""
     if not value:
         return None
     v = value.strip().lower()
     if v in ("today", "yesterday"):
-        # local midnight, then convert to UTC
-        now_local = datetime.now().astimezone()
-        midnight_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        if tz is not None:
+            now_in_tz = datetime.now(timezone.utc).astimezone(tz)
+        else:
+            now_in_tz = datetime.now().astimezone()
+        midnight = now_in_tz.replace(hour=0, minute=0, second=0, microsecond=0)
         if v == "yesterday":
-            midnight_local = midnight_local - timedelta(days=1)
-        return midnight_local.astimezone(timezone.utc)
+            midnight = midnight - timedelta(days=1)
+        return midnight.astimezone(timezone.utc)
     m = re.fullmatch(r"(\d+)([dhm])", v)
     if m:
         n, unit = int(m.group(1)), m.group(2)
         delta = {"d": timedelta(days=n), "h": timedelta(hours=n), "m": timedelta(minutes=n)}[unit]
         return datetime.now(timezone.utc) - delta
-    # try ISO date / datetime — naive values are interpreted as local time
+    # try ISO date / datetime — naive values get the requested tz (or system local)
     try:
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if dt.tzinfo is None:
-            dt = dt.astimezone()  # treat as local
+            if tz is not None:
+                dt = dt.replace(tzinfo=tz)
+            else:
+                dt = dt.astimezone()  # treat as local
         return dt.astimezone(timezone.utc)
     except ValueError:
-        print(f"error: cannot parse --since {value!r}", file=sys.stderr)
+        print(f"error: cannot parse time value {value!r}", file=sys.stderr)
         sys.exit(2)
 
 
-def iter_messages(since: datetime | None, project_filter: str | None) -> Iterable[tuple[str, str, str, str, dict]]:
+# back-compat alias used elsewhere
+parse_since = parse_when
+
+
+def fmt_ts(ts: str, tz=None, fmt: str = "%Y-%m-%d %H:%M") -> str:
+    """Format a stored UTC ISO timestamp in the requested tz (or system local)."""
+    if not ts:
+        return ""
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        dt = dt.astimezone(tz) if tz is not None else dt.astimezone()
+        return dt.strftime(fmt)
+    except Exception:
+        return ts[:16].replace("T", " ")
+
+
+def ts_in_window(ts: str, since: datetime | None, until: datetime | None) -> bool:
+    if not (since or until):
+        return True
+    if not ts:
+        return True
+    try:
+        t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if since and t < since:
+        return False
+    if until and t >= until:
+        return False
+    return True
+
+
+def iter_messages(since: datetime | None, project_filter: str | None,
+                  until: datetime | None = None) -> Iterable[tuple[str, str, str, str, dict]]:
     """Yield (project_folder, session_id, timestamp, model, usage_dict)."""
     if not PROJECTS_DIR.exists():
         return
@@ -155,13 +218,8 @@ def iter_messages(since: datetime | None, project_filter: str | None) -> Iterabl
                         if not isinstance(usage, dict):
                             continue
                         ts = d.get("timestamp", "")
-                        if since and ts:
-                            try:
-                                t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                                if t < since:
-                                    continue
-                            except ValueError:
-                                pass
+                        if not ts_in_window(ts, since, until):
+                            continue
                         model = msg.get("model", "") or ""
                         yield project_dir.name, session_id, ts, model, usage
             except OSError:
@@ -191,10 +249,26 @@ def print_table(rows: list[tuple], headers: list[str]):
         print(sep.join(c.ljust(widths[i]) for i, c in enumerate(sr)))
 
 
-def report_by_project(since: datetime | None, project_filter: str | None):
+def window_label(since: datetime | None, until: datetime | None, tz) -> str:
+    """Human-readable description of the active time window for the report header."""
+    tzname = ""
+    if tz is not None:
+        # zoneinfo objects have str() like 'America/Denver'; offset tz has 'UTC-07:00'
+        tzname = f" {tz}" if not str(tz).startswith("UTC") else f" {tz}"
+    if since is None and until is None:
+        return f"all time (display {tz or 'system local'})"
+    bits = []
+    if since:
+        bits.append(f"from {fmt_ts(since.isoformat(), tz)}")
+    if until:
+        bits.append(f"until {fmt_ts(until.isoformat(), tz)}")
+    return " ".join(bits) + f" ({tz or 'system local'})"
+
+
+def report_by_project(since, until, project_filter, tz):
     buckets: dict[str, Bucket] = defaultdict(Bucket)
     grand = Bucket()
-    for proj, session, ts, model, usage in iter_messages(since, project_filter):
+    for proj, session, ts, model, usage in iter_messages(since, project_filter, until):
         buckets[proj].add(model, usage, ts, session)
         grand.add(model, usage, ts, session)
 
@@ -211,9 +285,10 @@ def report_by_project(since: datetime | None, project_filter: str | None):
             f"{b.messages:>6,}",
             f"{len(b.sessions):>4,}",
             top_model.split("/")[-1][:24],
-            (b.last_ts or "")[:10],
+            fmt_ts(b.last_ts or "", tz, "%Y-%m-%d"),
         ))
 
+    print(f"# Window: {window_label(since, until, tz)}")
     print_table(rows, ["PROJECT", "COST(est)", "INPUT", "OUTPUT", "CACHE_READ", "CACHE_WRITE", "MSGS", "SESS", "TOP_MODEL", "LAST"])
     print()
     print(f"TOTAL: {fmt_money(grand.cost_usd)}  in={grand.input_tokens:,}  out={grand.output_tokens:,}  "
@@ -222,10 +297,10 @@ def report_by_project(since: datetime | None, project_filter: str | None):
     print("Note: cost is estimated from public per-token list pricing; actual billing may differ.")
 
 
-def report_by_day(since: datetime | None, project_filter: str | None):
+def report_by_day(since, until, project_filter, tz):
     days: dict[str, Bucket] = defaultdict(Bucket)
-    for proj, session, ts, model, usage in iter_messages(since, project_filter):
-        day = ts[:10] if ts else "unknown"
+    for proj, session, ts, model, usage in iter_messages(since, project_filter, until):
+        day = fmt_ts(ts, tz, "%Y-%m-%d") if ts else "unknown"
         days[day].add(model, usage, ts, session)
 
     rows = []
@@ -240,12 +315,13 @@ def report_by_day(since: datetime | None, project_filter: str | None):
             f"{b.messages:>6,}",
             f"{len(b.sessions):>4,}",
         ))
+    print(f"# Window: {window_label(since, until, tz)}")
     print_table(rows, ["DATE", "COST(est)", "INPUT", "OUTPUT", "CACHE_READ", "CACHE_WRITE", "MSGS", "SESS"])
 
 
-def report_top_sessions(since: datetime | None, project_filter: str | None, limit: int):
+def report_top_sessions(since, until, project_filter, limit, tz):
     sessions: dict[tuple[str, str], Bucket] = defaultdict(Bucket)
-    for proj, session, ts, model, usage in iter_messages(since, project_filter):
+    for proj, session, ts, model, usage in iter_messages(since, project_filter, until):
         sessions[(proj, session)].add(model, usage, ts, session)
 
     ranked = sorted(sessions.items(), key=lambda kv: kv[1].cost_usd, reverse=True)[:limit]
@@ -261,40 +337,44 @@ def report_top_sessions(since: datetime | None, project_filter: str | None, limi
             fmt_int(b.cache_read),
             f"{b.messages:>6,}",
             top_model.split("/")[-1][:20],
-            (b.first_ts or "")[:16].replace("T", " "),
+            fmt_ts(b.first_ts or "", tz),
         ))
+    print(f"# Window: {window_label(since, until, tz)}")
     print_table(rows, ["PROJECT", "SESSION", "COST(est)", "INPUT", "OUTPUT", "CACHE_READ", "MSGS", "TOP_MODEL", "STARTED"])
 
 
-def dump_csv(since: datetime | None, project_filter: str | None):
+def dump_csv(since, until, project_filter, tz):
     w = csv.writer(sys.stdout)
-    w.writerow(["timestamp", "project", "session", "model",
+    w.writerow(["timestamp_utc", "timestamp_local", "project", "session", "model",
                 "input_tokens", "output_tokens", "cache_read_tokens", "cache_create_tokens",
                 "est_cost_usd"])
-    for proj, session, ts, model, usage in iter_messages(since, project_filter):
+    for proj, session, ts, model, usage in iter_messages(since, project_filter, until):
         p = price_for(model)
         inp = usage.get("input_tokens", 0) or 0
         out = usage.get("output_tokens", 0) or 0
         cw = usage.get("cache_creation_input_tokens", 0) or 0
         cr = usage.get("cache_read_input_tokens", 0) or 0
         cost = (inp * p["in"] + out * p["out"] + cw * p["cw"] + cr * p["cr"]) / 1_000_000
-        w.writerow([ts, project_label(proj), session, model, inp, out, cr, cw, f"{cost:.6f}"])
+        w.writerow([ts, fmt_ts(ts, tz, "%Y-%m-%dT%H:%M:%S%z"),
+                    project_label(proj), session, model, inp, out, cr, cw, f"{cost:.6f}"])
 
 
-def report_whodunit(since: datetime | None, project_filter: str | None, limit: int = 30):
+def report_whodunit(since, until, project_filter, tz, limit: int = 30):
     """Combined per-project + per-session view answering 'who burned the tokens?'"""
     proj_buckets: dict[str, Bucket] = defaultdict(Bucket)
     sess_buckets: dict[tuple[str, str], Bucket] = defaultdict(Bucket)
     grand = Bucket()
-    for proj, session, ts, model, usage in iter_messages(since, project_filter):
+    for proj, session, ts, model, usage in iter_messages(since, project_filter, until):
         proj_buckets[proj].add(model, usage, ts, session)
         sess_buckets[(proj, session)].add(model, usage, ts, session)
         grand.add(model, usage, ts, session)
 
+    print(f"# Window: {window_label(since, until, tz)}")
     if not proj_buckets:
         print("No usage in this window.")
         return
 
+    print()
     print("=== BY PROJECT (sorted by cost) ===")
     rows = []
     for proj, b in sorted(proj_buckets.items(), key=lambda kv: kv[1].cost_usd, reverse=True):
@@ -324,8 +404,8 @@ def report_whodunit(since: datetime | None, project_filter: str | None, limit: i
             f"{share:>5.1f}%",
             f"{b.messages:>5,}",
             top_model.split("/")[-1][:20],
-            (b.first_ts or "")[:16].replace("T", " "),
-            (b.last_ts or "")[11:16],
+            fmt_ts(b.first_ts or "", tz),
+            fmt_ts(b.last_ts or "", tz, "%H:%M"),
         ))
     print_table(rows, ["PROJECT", "SESSION", "COST(est)", "SHARE", "MSGS", "TOP_MODEL", "STARTED", "LAST"])
 
@@ -336,8 +416,11 @@ def report_whodunit(since: datetime | None, project_filter: str | None, limit: i
 
 def main():
     ap = argparse.ArgumentParser(description="Audit Claude Code token usage from local transcripts.")
-    ap.add_argument("--since", help="Filter messages on/after this time. ISO date (2026-05-01), relative (1d, 12h, 30m), or 'today' / 'yesterday' (local midnight).")
-    ap.add_argument("--today", action="store_true", help="Shortcut for --since today and the whodunit report. Answers: who burned today's tokens?")
+    ap.add_argument("--since", help="Filter messages on/after this time. ISO date/datetime, relative (1d, 12h, 30m), or 'today' / 'yesterday'.")
+    ap.add_argument("--until", help="Filter messages strictly before this time. Same formats as --since. Pair with --since to scope a window.")
+    ap.add_argument("--today", action="store_true", help="Shortcut: --since today + whodunit report. 'Today' is in --tz (or system local).")
+    ap.add_argument("--yesterday", action="store_true", help="Shortcut: --since yesterday --until today + whodunit report. Yesterday only.")
+    ap.add_argument("--tz", help="Timezone for 'today'/'yesterday', naive ISO inputs, day grouping, and displayed times. IANA name (America/Denver) or UTC offset (-7, -07:00). Defaults to system local.")
     ap.add_argument("--project", help="Only look at projects whose folder name contains this string.")
     ap.add_argument("--by-day", action="store_true", help="Show daily timeline instead of per-project.")
     ap.add_argument("--top-sessions", type=int, metavar="N", help="Show top N most expensive sessions.")
@@ -345,20 +428,29 @@ def main():
     ap.add_argument("--csv", action="store_true", help="Dump per-message rows as CSV to stdout.")
     args = ap.parse_args()
 
+    tz = resolve_tz(args.tz)
+
+    if args.yesterday:
+        if not args.since:
+            args.since = "yesterday"
+        if not args.until:
+            args.until = "today"
     if args.today and not args.since:
         args.since = "today"
-    since = parse_since(args.since)
+
+    since = parse_when(args.since, tz)
+    until = parse_when(args.until, tz)
 
     if args.csv:
-        dump_csv(since, args.project)
+        dump_csv(since, until, args.project, tz)
     elif args.by_day:
-        report_by_day(since, args.project)
+        report_by_day(since, until, args.project, tz)
     elif args.top_sessions:
-        report_top_sessions(since, args.project, args.top_sessions)
-    elif args.whodunit or args.today:
-        report_whodunit(since, args.project)
+        report_top_sessions(since, until, args.project, args.top_sessions, tz)
+    elif args.whodunit or args.today or args.yesterday:
+        report_whodunit(since, until, args.project, tz)
     else:
-        report_by_project(since, args.project)
+        report_by_project(since, until, args.project, tz)
 
 
 if __name__ == "__main__":
