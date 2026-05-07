@@ -8,18 +8,29 @@ Reads your local Claude Code transcripts in `~/.claude/projects/` and reports to
 
 ### Quick run (no install)
 
+**Who burned today's tokens?** (most common question — projects and sessions in one report, since local midnight):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --today
+```
+
+All-time per-project totals:
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 -
 ```
 
-Pass arguments after `python3 -`:
+Other useful drills (args go *after* `python3 -`):
 
 ```bash
-# last 24h, daily timeline
-curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --since 1d --by-day
+# yesterday's whodunit
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --since yesterday --whodunit
 
-# top 10 most expensive sessions in the last 7 days
-curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --since 7d --top-sessions 10
+# last 7 days as a daily timeline
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --since 7d --by-day
+
+# top 10 most expensive sessions ever
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --top-sessions 10
 
 # dump every assistant message as CSV for a spreadsheet
 curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --csv > spend.csv
@@ -56,8 +67,14 @@ TOTAL: $5,925.65 ...
 ### Options
 
 ```
---since 7d         Filter messages on/after this point. Accepts ISO date (2026-05-01)
-                   or relative (Nd / Nh / Nm).
+--today            Shortcut for --since today and the whodunit report.
+                   Answers: who burned today's tokens?
+--whodunit         Combined per-project + per-session view in one report.
+                   Pair with any --since to scope the window.
+--since <when>     Filter messages on/after this point. Accepts:
+                   - ISO date or datetime (2026-05-01, 2026-05-01T14:00)
+                   - relative (1d, 12h, 30m)
+                   - 'today' or 'yesterday' (local midnight)
 --project <name>   Substring filter on the project folder name.
 --by-day           Daily timeline instead of per-project.
 --top-sessions N   Top N most expensive sessions across all projects.

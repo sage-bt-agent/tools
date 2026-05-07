@@ -103,14 +103,25 @@ def project_label(folder_name: str) -> str:
 def parse_since(value: str | None) -> datetime | None:
     if not value:
         return None
-    m = re.fullmatch(r"(\d+)([dhm])", value)
+    v = value.strip().lower()
+    if v in ("today", "yesterday"):
+        # local midnight, then convert to UTC
+        now_local = datetime.now().astimezone()
+        midnight_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        if v == "yesterday":
+            midnight_local = midnight_local - timedelta(days=1)
+        return midnight_local.astimezone(timezone.utc)
+    m = re.fullmatch(r"(\d+)([dhm])", v)
     if m:
         n, unit = int(m.group(1)), m.group(2)
         delta = {"d": timedelta(days=n), "h": timedelta(hours=n), "m": timedelta(minutes=n)}[unit]
         return datetime.now(timezone.utc) - delta
-    # try ISO date
+    # try ISO date / datetime — naive values are interpreted as local time
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.astimezone()  # treat as local
+        return dt.astimezone(timezone.utc)
     except ValueError:
         print(f"error: cannot parse --since {value!r}", file=sys.stderr)
         sys.exit(2)
@@ -270,15 +281,72 @@ def dump_csv(since: datetime | None, project_filter: str | None):
         w.writerow([ts, project_label(proj), session, model, inp, out, cr, cw, f"{cost:.6f}"])
 
 
+def report_whodunit(since: datetime | None, project_filter: str | None, limit: int = 30):
+    """Combined per-project + per-session view answering 'who burned the tokens?'"""
+    proj_buckets: dict[str, Bucket] = defaultdict(Bucket)
+    sess_buckets: dict[tuple[str, str], Bucket] = defaultdict(Bucket)
+    grand = Bucket()
+    for proj, session, ts, model, usage in iter_messages(since, project_filter):
+        proj_buckets[proj].add(model, usage, ts, session)
+        sess_buckets[(proj, session)].add(model, usage, ts, session)
+        grand.add(model, usage, ts, session)
+
+    if not proj_buckets:
+        print("No usage in this window.")
+        return
+
+    print("=== BY PROJECT (sorted by cost) ===")
+    rows = []
+    for proj, b in sorted(proj_buckets.items(), key=lambda kv: kv[1].cost_usd, reverse=True):
+        top_model = max(b.by_model.items(), key=lambda kv: kv[1])[0] if b.by_model else "?"
+        share = (b.cost_usd / grand.cost_usd * 100) if grand.cost_usd else 0
+        rows.append((
+            project_label(proj),
+            fmt_money(b.cost_usd),
+            f"{share:>5.1f}%",
+            f"{b.messages:>6,}",
+            f"{len(b.sessions):>4,}",
+            top_model.split("/")[-1][:24],
+        ))
+    print_table(rows, ["PROJECT", "COST(est)", "SHARE", "MSGS", "SESS", "TOP_MODEL"])
+
+    print()
+    print(f"=== TOP {limit} SESSIONS (sorted by cost) ===")
+    ranked = sorted(sess_buckets.items(), key=lambda kv: kv[1].cost_usd, reverse=True)[:limit]
+    rows = []
+    for (proj, session), b in ranked:
+        top_model = max(b.by_model.items(), key=lambda kv: kv[1])[0] if b.by_model else "?"
+        share = (b.cost_usd / grand.cost_usd * 100) if grand.cost_usd else 0
+        rows.append((
+            project_label(proj),
+            session[:8],
+            fmt_money(b.cost_usd),
+            f"{share:>5.1f}%",
+            f"{b.messages:>5,}",
+            top_model.split("/")[-1][:20],
+            (b.first_ts or "")[:16].replace("T", " "),
+            (b.last_ts or "")[11:16],
+        ))
+    print_table(rows, ["PROJECT", "SESSION", "COST(est)", "SHARE", "MSGS", "TOP_MODEL", "STARTED", "LAST"])
+
+    print()
+    print(f"TOTAL in window: {fmt_money(grand.cost_usd)}  msgs={grand.messages:,}  sessions={len(grand.sessions):,}")
+    print("Note: cost is estimated from public per-token list pricing; actual billing may differ.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Audit Claude Code token usage from local transcripts.")
-    ap.add_argument("--since", help="Filter messages on/after this time. ISO date (2026-05-01) or relative (1d, 12h, 30m).")
+    ap.add_argument("--since", help="Filter messages on/after this time. ISO date (2026-05-01), relative (1d, 12h, 30m), or 'today' / 'yesterday' (local midnight).")
+    ap.add_argument("--today", action="store_true", help="Shortcut for --since today and the whodunit report. Answers: who burned today's tokens?")
     ap.add_argument("--project", help="Only look at projects whose folder name contains this string.")
     ap.add_argument("--by-day", action="store_true", help="Show daily timeline instead of per-project.")
     ap.add_argument("--top-sessions", type=int, metavar="N", help="Show top N most expensive sessions.")
+    ap.add_argument("--whodunit", action="store_true", help="Combined per-project + per-session view in one report.")
     ap.add_argument("--csv", action="store_true", help="Dump per-message rows as CSV to stdout.")
     args = ap.parse_args()
 
+    if args.today and not args.since:
+        args.since = "today"
     since = parse_since(args.since)
 
     if args.csv:
@@ -287,6 +355,8 @@ def main():
         report_by_day(since, args.project)
     elif args.top_sessions:
         report_top_sessions(since, args.project, args.top_sessions)
+    elif args.whodunit or args.today:
+        report_whodunit(since, args.project)
     else:
         report_by_project(since, args.project)
 
