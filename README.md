@@ -9,27 +9,27 @@ Reads your local Claude Code transcripts in `~/.claude/projects/` and reports to
 ### Quick run (no install)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/iamfoehammer/cc-tools/main/usage-audit.py | python3 -
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 -
 ```
 
 Pass arguments after `python3 -`:
 
 ```bash
 # last 24h, daily timeline
-curl -fsSL https://raw.githubusercontent.com/iamfoehammer/cc-tools/main/usage-audit.py | python3 - --since 1d --by-day
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --since 1d --by-day
 
 # top 10 most expensive sessions in the last 7 days
-curl -fsSL https://raw.githubusercontent.com/iamfoehammer/cc-tools/main/usage-audit.py | python3 - --since 7d --top-sessions 10
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --since 7d --top-sessions 10
 
 # dump every assistant message as CSV for a spreadsheet
-curl -fsSL https://raw.githubusercontent.com/iamfoehammer/cc-tools/main/usage-audit.py | python3 - --csv > spend.csv
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py | python3 - --csv > spend.csv
 ```
 
 ### Save locally for repeated use
 
 ```bash
 mkdir -p ~/.claude/scripts
-curl -fsSL https://raw.githubusercontent.com/iamfoehammer/cc-tools/main/usage-audit.py \
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/usage-audit.py \
   -o ~/.claude/scripts/usage-audit.py
 chmod +x ~/.claude/scripts/usage-audit.py
 
