@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""
+Claude Code usage audit — reads local transcripts and reports token spend.
+
+Pure Python, no API calls. Walks ~/.claude/projects/<project>/<session>.jsonl
+and aggregates token usage from assistant messages.
+
+Usage:
+  usage-audit.py                       # per-project summary, all time
+  usage-audit.py --since 2026-05-01    # only messages on/after this date
+  usage-audit.py --since 1d            # last 24h (also: 7d, 30d, 12h)
+  usage-audit.py --by-day              # daily timeline across all projects
+  usage-audit.py --project thedoc      # drill into one project's sessions
+  usage-audit.py --top-sessions 20     # top sessions globally
+  usage-audit.py --csv > audit.csv     # raw per-message dump for spreadsheets
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import re
+import sys
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Iterable
+
+PROJECTS_DIR = Path.home() / ".claude" / "projects"
+
+# Public list pricing (USD per 1M tokens). Approximate — actual billing
+# may differ on plans/credits. Cache-write defaults to 1.25x input, cache-read
+# to 0.10x input when a model isn't in the table.
+# Keys are matched as substrings against the message's `model` field.
+PRICING = {
+    "opus-4":   {"in": 15.00, "out": 75.00, "cw": 18.75, "cr": 1.50},
+    "sonnet-4": {"in":  3.00, "out": 15.00, "cw":  3.75, "cr": 0.30},
+    "haiku-4":  {"in":  1.00, "out":  5.00, "cw":  1.25, "cr": 0.10},
+    "opus-3":   {"in": 15.00, "out": 75.00, "cw": 18.75, "cr": 1.50},
+    "sonnet-3": {"in":  3.00, "out": 15.00, "cw":  3.75, "cr": 0.30},
+    "haiku-3":  {"in":  0.80, "out":  4.00, "cw":  1.00, "cr": 0.08},
+}
+
+
+def price_for(model: str) -> dict:
+    if not model:
+        return PRICING["sonnet-4"]
+    m = model.lower()
+    for key, p in PRICING.items():
+        if key in m:
+            return p
+    # unknown model — assume sonnet-tier
+    return PRICING["sonnet-4"]
+
+
+@dataclass
+class Bucket:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_create: int = 0
+    cache_read: int = 0
+    cost_usd: float = 0.0
+    messages: int = 0
+    sessions: set = field(default_factory=set)
+    by_model: dict = field(default_factory=lambda: defaultdict(int))  # model -> messages
+    first_ts: str | None = None
+    last_ts: str | None = None
+
+    def add(self, model: str, usage: dict, ts: str, session: str):
+        inp = usage.get("input_tokens", 0) or 0
+        out = usage.get("output_tokens", 0) or 0
+        cw = usage.get("cache_creation_input_tokens", 0) or 0
+        cr = usage.get("cache_read_input_tokens", 0) or 0
+        p = price_for(model)
+        cost = (inp * p["in"] + out * p["out"] + cw * p["cw"] + cr * p["cr"]) / 1_000_000
+
+        self.input_tokens += inp
+        self.output_tokens += out
+        self.cache_create += cw
+        self.cache_read += cr
+        self.cost_usd += cost
+        self.messages += 1
+        self.sessions.add(session)
+        self.by_model[model or "unknown"] += 1
+        if ts:
+            if self.first_ts is None or ts < self.first_ts:
+                self.first_ts = ts
+            if self.last_ts is None or ts > self.last_ts:
+                self.last_ts = ts
+
+
+def project_label(folder_name: str) -> str:
+    # ~/.claude/projects/-home-wslaccount-GitHub-thedoc -> /home/wslaccount/GitHub/thedoc
+    s = folder_name
+    if s.startswith("-"):
+        s = s[1:]
+    return "/" + s.replace("-", "/")
+
+
+def parse_since(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    m = re.fullmatch(r"(\d+)([dhm])", value)
+    if m:
+        n, unit = int(m.group(1)), m.group(2)
+        delta = {"d": timedelta(days=n), "h": timedelta(hours=n), "m": timedelta(minutes=n)}[unit]
+        return datetime.now(timezone.utc) - delta
+    # try ISO date
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except ValueError:
+        print(f"error: cannot parse --since {value!r}", file=sys.stderr)
+        sys.exit(2)
+
+
+def iter_messages(since: datetime | None, project_filter: str | None) -> Iterable[tuple[str, str, str, str, dict]]:
+    """Yield (project_folder, session_id, timestamp, model, usage_dict)."""
+    if not PROJECTS_DIR.exists():
+        return
+    for project_dir in sorted(PROJECTS_DIR.iterdir()):
+        if not project_dir.is_dir():
+            continue
+        if project_filter and project_filter.lower() not in project_dir.name.lower():
+            continue
+        for jsonl in project_dir.glob("*.jsonl"):
+            session_id = jsonl.stem
+            try:
+                with jsonl.open("r", encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            d = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        msg = d.get("message")
+                        if not isinstance(msg, dict):
+                            continue
+                        usage = msg.get("usage")
+                        if not isinstance(usage, dict):
+                            continue
+                        ts = d.get("timestamp", "")
+                        if since and ts:
+                            try:
+                                t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                                if t < since:
+                                    continue
+                            except ValueError:
+                                pass
+                        model = msg.get("model", "") or ""
+                        yield project_dir.name, session_id, ts, model, usage
+            except OSError:
+                continue
+
+
+def fmt_int(n: int) -> str:
+    return f"{n:>14,}"
+
+
+def fmt_money(n: float) -> str:
+    return f"${n:>10,.2f}"
+
+
+def print_table(rows: list[tuple], headers: list[str]):
+    widths = [len(h) for h in headers]
+    str_rows = []
+    for row in rows:
+        sr = [str(c) for c in row]
+        str_rows.append(sr)
+        for i, c in enumerate(sr):
+            widths[i] = max(widths[i], len(c))
+    sep = "  "
+    print(sep.join(h.ljust(widths[i]) for i, h in enumerate(headers)))
+    print(sep.join("-" * w for w in widths))
+    for sr in str_rows:
+        print(sep.join(c.ljust(widths[i]) for i, c in enumerate(sr)))
+
+
+def report_by_project(since: datetime | None, project_filter: str | None):
+    buckets: dict[str, Bucket] = defaultdict(Bucket)
+    grand = Bucket()
+    for proj, session, ts, model, usage in iter_messages(since, project_filter):
+        buckets[proj].add(model, usage, ts, session)
+        grand.add(model, usage, ts, session)
+
+    rows = []
+    for proj, b in sorted(buckets.items(), key=lambda kv: kv[1].cost_usd, reverse=True):
+        top_model = max(b.by_model.items(), key=lambda kv: kv[1])[0] if b.by_model else "?"
+        rows.append((
+            project_label(proj),
+            fmt_money(b.cost_usd),
+            fmt_int(b.input_tokens),
+            fmt_int(b.output_tokens),
+            fmt_int(b.cache_read),
+            fmt_int(b.cache_create),
+            f"{b.messages:>6,}",
+            f"{len(b.sessions):>4,}",
+            top_model.split("/")[-1][:24],
+            (b.last_ts or "")[:10],
+        ))
+
+    print_table(rows, ["PROJECT", "COST(est)", "INPUT", "OUTPUT", "CACHE_READ", "CACHE_WRITE", "MSGS", "SESS", "TOP_MODEL", "LAST"])
+    print()
+    print(f"TOTAL: {fmt_money(grand.cost_usd)}  in={grand.input_tokens:,}  out={grand.output_tokens:,}  "
+          f"cache_read={grand.cache_read:,}  cache_write={grand.cache_create:,}  "
+          f"msgs={grand.messages:,}  sessions={len(grand.sessions):,}")
+    print("Note: cost is estimated from public per-token list pricing; actual billing may differ.")
+
+
+def report_by_day(since: datetime | None, project_filter: str | None):
+    days: dict[str, Bucket] = defaultdict(Bucket)
+    for proj, session, ts, model, usage in iter_messages(since, project_filter):
+        day = ts[:10] if ts else "unknown"
+        days[day].add(model, usage, ts, session)
+
+    rows = []
+    for day, b in sorted(days.items()):
+        rows.append((
+            day,
+            fmt_money(b.cost_usd),
+            fmt_int(b.input_tokens),
+            fmt_int(b.output_tokens),
+            fmt_int(b.cache_read),
+            fmt_int(b.cache_create),
+            f"{b.messages:>6,}",
+            f"{len(b.sessions):>4,}",
+        ))
+    print_table(rows, ["DATE", "COST(est)", "INPUT", "OUTPUT", "CACHE_READ", "CACHE_WRITE", "MSGS", "SESS"])
+
+
+def report_top_sessions(since: datetime | None, project_filter: str | None, limit: int):
+    sessions: dict[tuple[str, str], Bucket] = defaultdict(Bucket)
+    for proj, session, ts, model, usage in iter_messages(since, project_filter):
+        sessions[(proj, session)].add(model, usage, ts, session)
+
+    ranked = sorted(sessions.items(), key=lambda kv: kv[1].cost_usd, reverse=True)[:limit]
+    rows = []
+    for (proj, session), b in ranked:
+        top_model = max(b.by_model.items(), key=lambda kv: kv[1])[0] if b.by_model else "?"
+        rows.append((
+            project_label(proj),
+            session[:8],
+            fmt_money(b.cost_usd),
+            fmt_int(b.input_tokens),
+            fmt_int(b.output_tokens),
+            fmt_int(b.cache_read),
+            f"{b.messages:>6,}",
+            top_model.split("/")[-1][:20],
+            (b.first_ts or "")[:16].replace("T", " "),
+        ))
+    print_table(rows, ["PROJECT", "SESSION", "COST(est)", "INPUT", "OUTPUT", "CACHE_READ", "MSGS", "TOP_MODEL", "STARTED"])
+
+
+def dump_csv(since: datetime | None, project_filter: str | None):
+    w = csv.writer(sys.stdout)
+    w.writerow(["timestamp", "project", "session", "model",
+                "input_tokens", "output_tokens", "cache_read_tokens", "cache_create_tokens",
+                "est_cost_usd"])
+    for proj, session, ts, model, usage in iter_messages(since, project_filter):
+        p = price_for(model)
+        inp = usage.get("input_tokens", 0) or 0
+        out = usage.get("output_tokens", 0) or 0
+        cw = usage.get("cache_creation_input_tokens", 0) or 0
+        cr = usage.get("cache_read_input_tokens", 0) or 0
+        cost = (inp * p["in"] + out * p["out"] + cw * p["cw"] + cr * p["cr"]) / 1_000_000
+        w.writerow([ts, project_label(proj), session, model, inp, out, cr, cw, f"{cost:.6f}"])
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Audit Claude Code token usage from local transcripts.")
+    ap.add_argument("--since", help="Filter messages on/after this time. ISO date (2026-05-01) or relative (1d, 12h, 30m).")
+    ap.add_argument("--project", help="Only look at projects whose folder name contains this string.")
+    ap.add_argument("--by-day", action="store_true", help="Show daily timeline instead of per-project.")
+    ap.add_argument("--top-sessions", type=int, metavar="N", help="Show top N most expensive sessions.")
+    ap.add_argument("--csv", action="store_true", help="Dump per-message rows as CSV to stdout.")
+    args = ap.parse_args()
+
+    since = parse_since(args.since)
+
+    if args.csv:
+        dump_csv(since, args.project)
+    elif args.by_day:
+        report_by_day(since, args.project)
+    elif args.top_sessions:
+        report_top_sessions(since, args.project, args.top_sessions)
+    else:
+        report_by_project(since, args.project)
+
+
+if __name__ == "__main__":
+    main()
