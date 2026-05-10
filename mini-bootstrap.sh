@@ -12,7 +12,7 @@
 #   7. tmux + project aliases (cc-/cn-/dcc-/dcn- direct, tcc-/tcn-/tdcc-/tdcn- in tmux)
 #   8. Tailscale (required for agent building, asks for confirmation)
 #   9. Claude Code (required for agent building, asks; verifies PATH)
-#  10. OpenClaw (required for agent building, asks; install not yet scripted)
+#  10. OpenClaw (required for agent building, asks; npm install + onboard daemon)
 #  11. PATH verification across every tool installed
 #  12. Headless test instructions (run after script exits)
 #
@@ -228,13 +228,13 @@ verify_path() {
       fi
       candidates+=("/usr/bin/$cmd" "/usr/local/bin/$cmd" "/opt/homebrew/bin/$cmd")
       ;;
-    claude)
+    claude|openclaw)
       if command -v npm >/dev/null 2>&1; then
         local prefix
         prefix="$(npm config get prefix 2>/dev/null || echo "")"
-        [[ -n "$prefix" ]] && candidates+=("$prefix/bin/claude")
+        [[ -n "$prefix" ]] && candidates+=("$prefix/bin/$cmd")
       fi
-      candidates+=("/opt/homebrew/bin/claude" "/usr/local/bin/claude")
+      candidates+=("/opt/homebrew/bin/$cmd" "/usr/local/bin/$cmd")
       ;;
     *)
       candidates=("/opt/homebrew/bin/$cmd" "/usr/local/bin/$cmd" "/usr/bin/$cmd")
@@ -897,13 +897,77 @@ fi
 
 press_enter "Press enter to continue, sir; next is OpenClaw"
 
-# === 10. OpenClaw (required for agent building, install not yet scripted) ===
+# === 10. OpenClaw (required for agent building) ===
 hd "Step 10: OpenClaw"
+INSTALLED_OPENCLAW="no"
+say ""
+say "${BOLD}What OpenClaw is:${NC} a local-first AI agent gateway. It runs"
+say "a small daemon on this Mac and exposes the 'openclaw' CLI plus a"
+say "browser dashboard at http://127.0.0.1:18789/. The agents we build for"
+say "you talk to OpenClaw to drive browsers, run shell tools, and so on."
+say ""
+say "${BOLD}Install plan:${NC} npm install OpenClaw globally (uses the Node"
+say "we set up in step 9), then run 'openclaw onboard --install-daemon'"
+say "to register the background service. Config lives at ~/.openclaw/."
+say ""
+
 if confirm "Shall I install OpenClaw, sir? (required for agent building)"; then
-  warn "OpenClaw install is not yet scripted in this bootstrap."
-  warn "Email $CONTACT_EMAIL for the install command, then run it after this script finishes."
+  if ! command -v node >/dev/null 2>&1; then
+    err "Node is not installed. Re-run this script and answer Y to step 9 first."
+    warn "Skipping OpenClaw."
+  else
+    if command -v openclaw >/dev/null 2>&1; then
+      ok "OpenClaw already installed: $(openclaw --version 2>&1 | head -1 || true)"
+      if confirm "Shall I update OpenClaw to the latest, sir?"; then
+        sub_begin "npm install -g openclaw@latest"
+        npm install -g openclaw@latest || warn "OpenClaw update returned an error; continuing"
+        sub_end "npm install -g openclaw@latest"
+      fi
+    else
+      say "Installing OpenClaw globally via npm..."
+      sub_begin "npm install -g openclaw@latest"
+      if npm install -g openclaw@latest; then
+        sub_end "npm install -g openclaw@latest"
+        ok "OpenClaw installed."
+      else
+        sub_end "npm install -g openclaw@latest"
+        err "OpenClaw npm install failed. Check the messages above."
+        warn "Skipping the onboard step. Retry later with:"
+        warn "  npm install -g openclaw@latest"
+        warn "  openclaw onboard --install-daemon"
+      fi
+    fi
+
+    # Verify on PATH and onboard if it landed
+    hash -r 2>/dev/null || true
+    if command -v openclaw >/dev/null 2>&1; then
+      ok "openclaw on PATH at: $(command -v openclaw)"
+      INSTALLED_OPENCLAW="yes"
+
+      say ""
+      say "${BOLD}Running 'openclaw onboard --install-daemon'${NC} to register"
+      say "the background service. This may ask for permissions and may"
+      say "open a browser tab for first-time configuration."
+      say ""
+      sub_begin "openclaw onboard --install-daemon"
+      openclaw onboard --install-daemon </dev/tty || warn "openclaw onboard exited non-zero; review the messages above"
+      sub_end "openclaw onboard --install-daemon"
+      ok "Onboarding finished."
+
+      say ""
+      say "${BOLD}Quick reference once we're done:${NC}"
+      say "  openclaw status              health of the gateway"
+      say "  openclaw dashboard           open the browser dashboard"
+      say "  openclaw --help              full CLI reference"
+      say "  Browser dashboard URL:       http://127.0.0.1:18789/"
+    else
+      verify_path openclaw || warn "openclaw is not resolvable; the install may have failed silently"
+    fi
+  fi
 else
-  warn "Skipping OpenClaw."
+  warn "Skipping OpenClaw. Install later with:"
+  warn "  npm install -g openclaw@latest"
+  warn "  openclaw onboard --install-daemon"
 fi
 
 press_enter "Press enter to continue, sir; next is the PATH verification across every tool we installed"
@@ -921,6 +985,9 @@ if [[ "$INSTALLED_CLAUDE_CODE" == "yes" ]]; then
   verify_path node   || PATH_OK=0
   verify_path npm    || PATH_OK=0
   verify_path claude || PATH_OK=0
+fi
+if [[ "$INSTALLED_OPENCLAW" == "yes" ]]; then
+  verify_path openclaw || PATH_OK=0
 fi
 if (( PATH_OK == 1 )); then
   ok "Everything resolves cleanly."
@@ -977,6 +1044,11 @@ if [[ "$INSTALLED_TAILSCALE" == "yes" ]]; then
   say "Chrome Remote Desktop: this Mac is reachable from any device signed"
   say "in to the agent's Google account, at $REMOTE_DESKTOP_URL"
   say "Tailscale: SSH from any device signed in to your tailnet."
+  say ""
+fi
+if [[ "$INSTALLED_OPENCLAW" == "yes" ]]; then
+  say "OpenClaw dashboard: http://127.0.0.1:18789/"
+  say "OpenClaw status:    openclaw status"
   say ""
 fi
 
