@@ -53,49 +53,114 @@ PFX="${HAMMER}▶ Jarvis${NC}"
 
 # Typed-output effect: every line of script narration streams in
 # character-by-character so it feels like the agent is typing it out.
-# Disable by exporting TYPE_SPEED=0 before running. Subprocess output
-# (brew, npm, git) is NOT typed; that streams at its natural pace.
+# - Press SPACE during typing to skip the rest of the current paragraph.
+#   A "paragraph" ends at: a blank say "", a press_enter, a confirm,
+#   an ask, or a banner (hd).
+# - Disable typing entirely by exporting TYPE_SPEED=0.
+# Subprocess output (brew, npm, git) is NOT typed; it streams naturally.
 TYPE_SPEED="${TYPE_SPEED:-0.006}"
 
+# Skip flag: a marker file created when the user presses SPACE during
+# typing. While present, type_text dumps content instantly without
+# typing it out. Cleared at every paragraph boundary so the next
+# paragraph types normally again.
+SKIP_FLAG="/tmp/.jarvis_skip_${$}"
+clear_skip() { rm -f "$SKIP_FLAG" 2>/dev/null; }
+trap 'clear_skip' EXIT
+
 # type_text streams content char-by-char to stderr. ANSI escape sequences
-# are emitted atomically (otherwise the terminal renders garbled colors).
-# Uses perl, which ships with macOS by default; fast enough at this scale.
+# are emitted atomically. Watches /dev/tty for a space press to set the
+# skip flag mid-paragraph. Uses perl (ships with macOS by default).
 type_text() {
   local text="$1"
   if [[ "$TYPE_SPEED" == "0" ]] || ! [[ -t 2 ]] || ! command -v perl >/dev/null 2>&1; then
     printf "%s" "$text" >&2
     return
   fi
-  TYPE_TEXT="$text" TYPE_SPEED_VAL="$TYPE_SPEED" perl -e '
+  if [[ -f "$SKIP_FLAG" ]]; then
+    printf "%s" "$text" >&2
+    return
+  fi
+  TYPE_TEXT="$text" TYPE_SPEED_VAL="$TYPE_SPEED" SKIP_FLAG_PATH="$SKIP_FLAG" perl -e '
     use strict; use warnings;
     use Time::HiRes qw(usleep);
+    use POSIX qw(:termios_h);
+    use Fcntl;
+
     my $text  = $ENV{TYPE_TEXT} // "";
     my $delay = ($ENV{TYPE_SPEED_VAL} // 0.006) * 1_000_000;
+    my $skip_flag = $ENV{SKIP_FLAG_PATH} // "";
+
+    # Put /dev/tty into non-canonical, no-echo, non-blocking mode so we can
+    # detect a space press without disturbing what the user sees in the
+    # terminal. If anything in this setup fails, we fall back to plain
+    # typing without skip support.
+    my ($tty, $term, $old_lflag);
+    my $tty_ok = 0;
+    if (open($tty, "<", "/dev/tty")) {
+      eval {
+        $term = POSIX::Termios->new;
+        $term->getattr(fileno($tty));
+        $old_lflag = $term->getlflag;
+        $term->setlflag($old_lflag & ~(ICANON | ECHO));
+        $term->setattr(fileno($tty), TCSANOW);
+        my $flags = fcntl($tty, F_GETFL, 0);
+        fcntl($tty, F_SETFL, $flags | O_NONBLOCK);
+        $tty_ok = 1;
+      };
+    }
+    END {
+      if (defined $term && defined $old_lflag && defined $tty) {
+        $term->setlflag($old_lflag);
+        $term->setattr(fileno($tty), TCSANOW);
+      }
+    }
+
     select STDERR; $| = 1;
+    my $skip = 0;
     my $i = 0;
     my $len = length($text);
     while ($i < $len) {
       my $c = substr($text, $i, 1);
       if ($c eq "\033" && substr($text, $i) =~ /^(\033\[[0-9;?]*[a-zA-Z])/) {
-        # Emit the entire ANSI escape as one unit (no delay).
         print STDERR $1;
         $i += length($1);
-      } else {
-        print STDERR $c;
-        usleep($delay) unless $c eq "\n";
-        $i++;
+        next;
       }
+      print STDERR $c;
+      if (!$skip && $c ne "\n") {
+        if ($tty_ok) {
+          my $buf;
+          my $n = sysread($tty, $buf, 1);
+          if (defined $n && $n > 0 && $buf eq " ") {
+            $skip = 1;
+            if ($skip_flag ne "") {
+              if (open(my $fh, ">", $skip_flag)) { close($fh); }
+            }
+          } else {
+            usleep($delay);
+          }
+        } else {
+          usleep($delay);
+        }
+      }
+      $i++;
     }
   '
 }
 
-say()  { printf "%s  " "$PFX" >&2; type_text "$1"; printf "\n" >&2; }
+say() {
+  [[ -z "$1" ]] && clear_skip
+  printf "%s  " "$PFX" >&2
+  type_text "$1"
+  printf "\n" >&2
+}
 ok()   { printf "%s  ${GREEN}✓${NC}  " "$PFX" >&2; type_text "$1"; printf "\n" >&2; }
 warn() { printf "%s  ${YELLOW}!${NC}  " "$PFX" >&2; type_text "$1"; printf "\n" >&2; }
 err()  { printf "%s  ${RED}✗${NC}  " "$PFX" >&2; type_text "$1"; printf "\n" >&2; }
 
 hd() {
-  # Big banner header so step transitions are impossible to miss.
+  clear_skip
   local msg="$1"
   printf "\n" >&2
   printf "${HAMMER}${BOLD}═══════════════════════════════════════════════════════════════${NC}\n" >&2
@@ -109,12 +174,14 @@ sub_begin() { printf "${DIM}─── %s output below ───${NC}\n" "$1" >&2
 sub_end()   { printf "${DIM}─── %s output above ───${NC}\n" "$1" >&2; }
 
 press_enter() {
+  clear_skip
   local prompt="${1:-Press enter to continue}"
   printf "%s  ${YELLOW}? %s${NC}: " "$PFX" "$prompt" >&2
   IFS= read -r _ </dev/tty || true
 }
 
 confirm() {
+  clear_skip
   local q="$1" ans
   while true; do
     printf "%s  ${YELLOW}? %s [Y/n]${NC} " "$PFX" "$q" >&2
@@ -127,6 +194,7 @@ confirm() {
 }
 
 ask() {
+  clear_skip
   local q="$1" default="${2:-}" ans
   if [[ -n "$default" ]]; then
     printf "%s  ${YELLOW}? %s [%s]:${NC} " "$PFX" "$q" "$default" >&2
@@ -219,6 +287,9 @@ say "${DIM}─── X output below/above ───${NC} bracket those external 
 say ""
 say "${BOLD}The run is idempotent.${NC} If you stop midway and start again"
 say "later, I shall skip whatever has already been done."
+say ""
+say "${BOLD}A small courtesy:${NC} if I'm typing too slowly for you, press"
+say "the SPACE bar and the rest of the current paragraph appears at once."
 say ""
 say "I shall require the following from you along the way:"
 say "  - Your Mac password (Homebrew installation needs sudo)."
