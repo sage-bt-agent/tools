@@ -204,6 +204,107 @@ ask() {
   printf "%s" "${ans:-$default}"
 }
 
+# vocab: define a technical term in plain English. Used by
+# explain_or_continue() to let the user type a term and get a definition
+# without leaving the script.
+vocab() {
+  local term
+  term=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  case "$term" in
+    "path")
+      say "${BOLD}PATH${NC} is the list of folders the Mac checks when you"
+      say "type a command. If 'claude' lives in a folder on PATH, typing"
+      say "'claude' just works. If not, you would have to type the full"
+      say "path to the program every time you wanted it."
+      ;;
+    "zprofile"|".zprofile"|"~/.zprofile")
+      say "${BOLD}~/.zprofile${NC} is a small text file the Mac reads every"
+      say "time you open a new Terminal window. Putting a line in there"
+      say "is the standard way to make a setting (like 'add this folder"
+      say "to PATH') stick across every Terminal session, forever."
+      ;;
+    "shell"|"zsh"|"bash")
+      say "${BOLD}shell${NC} is the program inside Terminal that reads what"
+      say "you type and runs it. Modern Macs use one called 'zsh'. The"
+      say "shell is what you are talking to when you type a command."
+      ;;
+    "homebrew"|"brew")
+      say "${BOLD}Homebrew${NC} (the 'brew' command) is the standard package"
+      say "manager for Mac. It is like an app store for command-line tools:"
+      say "we say 'brew install foo' and it fetches and sets up foo for us."
+      ;;
+    "npm")
+      say "${BOLD}npm${NC} is Node.js's package manager, like Homebrew but"
+      say "for tools written in JavaScript. We use it to install Claude"
+      say "Code and OpenClaw because both ship as npm packages."
+      ;;
+    "tmux")
+      say "${BOLD}tmux${NC} ('terminal multiplexer') lets one Terminal window"
+      say "hold many independent sessions running at the same time. Useful"
+      say "when you SSH in from a phone, because the sessions survive even"
+      say "if your phone briefly disconnects."
+      ;;
+    "ssh")
+      say "${BOLD}SSH${NC} ('Secure Shell') is how you control one computer"
+      say "from another over the network by typing commands. Once SSH plus"
+      say "Tailscale are set up, you can type into this Mac from your"
+      say "laptop or phone as if you were sitting in front of it."
+      ;;
+    "tailscale"|"tailnet")
+      say "${BOLD}Tailscale${NC} is a private virtual network for your devices."
+      say "Once installed and signed in, all your devices can talk to each"
+      say "other directly, no matter what Wi-Fi each is on. It is how you"
+      say "will SSH into this Mac from across the room or across the world."
+      ;;
+    "daemon"|"service")
+      say "${BOLD}daemon${NC} (or 'service') is a program that runs quietly in"
+      say "the background, all the time, even when you do not see it."
+      say "OpenClaw installs one so its agent gateway is always available."
+      ;;
+    "fresh terminal"|"new terminal"|"close terminal")
+      say "${BOLD}'fresh Terminal'${NC} just means: close the current Terminal"
+      say "window and open a new one. Some changes (like adding programs"
+      say "to PATH) only take effect when a NEW Terminal window starts up,"
+      say "because Terminals only read their configuration on launch."
+      ;;
+    "alias")
+      say "${BOLD}alias${NC} is a short word your shell expands into a longer"
+      say "command. We set up cc-<project> as a one-word shortcut for"
+      say "'cd into the project folder and run claude --continue'."
+      ;;
+    "help")
+      say "${BOLD}Terms I can define right now:${NC}"
+      say "  PATH, zprofile, shell, Homebrew, npm, tmux,"
+      say "  SSH, Tailscale, daemon, alias, 'fresh Terminal'"
+      say "Type any of those at a prompt for the definition. Press enter"
+      say "to continue."
+      ;;
+    *)
+      say "I do not have a definition for '$1', sir. Type 'help' for the"
+      say "list of terms I know."
+      ;;
+  esac
+}
+
+# explain_or_continue: lets the user type a term to define, or just hit
+# enter to continue. Loops until they hit enter. Use this after a step's
+# explanation paragraph to give non-technical users a chance to ask about
+# any jargon before the action happens.
+explain_or_continue() {
+  clear_skip
+  local input
+  while true; do
+    printf "%s  ${YELLOW}? Press enter to continue, or type a term to define (or 'help'):${NC} " "$PFX" >&2
+    IFS= read -r input </dev/tty || input=""
+    if [[ -z "$input" ]] || [[ "$input" == "continue" ]]; then
+      return 0
+    fi
+    say ""
+    vocab "$input"
+    say ""
+  done
+}
+
 # ack: a heavier confirmation than confirm(). Requires the user to type
 # "I understand" (or "No" to abort). Use this where understanding really
 # matters - typically after an explanation + analogy + preview of what is
@@ -1048,9 +1149,24 @@ press_enter "Press enter to continue, sir; next is the PATH verification across 
 
 # === 11. Final PATH verification ===
 hd "Step 11: PATH verification"
-say "Confirming each installed tool is on PATH. If anything is missing,"
-say "it has been added to ~/.zprofile and exported for the current shell;"
-say "open a fresh Terminal window for the change to apply globally."
+say ""
+say "${BOLD}Plain English, sir:${NC} every program we installed needs the Mac"
+say "to know where to find it when you type its name. I am about to check"
+say "that the Mac knows where each tool lives. If anything is not yet"
+say "findable, I shall write a single line into a small startup file"
+say "(~/.zprofile) so the Mac picks it up every time you open a new"
+say "Terminal window from now on."
+say ""
+say "${BOLD}If I report needing to add something,${NC} you will see a note"
+say "saying 'open a fresh Terminal'. That just means: close this Terminal"
+say "window and open a new one for the fix to be live. The Terminal you"
+say "have open right now will not see the change."
+say ""
+say "If any of the words above are unfamiliar, ask me and I will explain."
+say "Type 'PATH', 'zprofile', 'shell', 'fresh Terminal', or 'help' for"
+say "the full list. Or just press enter to run the check."
+say ""
+explain_or_continue
 say ""
 PATH_OK=1
 verify_path brew || PATH_OK=0
