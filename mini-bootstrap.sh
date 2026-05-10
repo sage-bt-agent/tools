@@ -9,11 +9,11 @@
 #   4. git user.name / user.email (asks if missing)
 #   5. ~/claudeProjects/ folder with claudeDoctor and openClawDoctor subfolders
 #   6. thedoc cloned into ~/claudeProjects/thedoc
-#   7. tmux + project aliases (cc-*, cn-*, dcc-*, dcn-*) via generate-cc-aliases
-#   8. Tailscale (required for agent building, asks for confirmation)
-#   9. Claude Code (required for agent building, asks; verifies PATH)
-#  10. OpenClaw (required for agent building, asks; install not yet scripted)
-#  11. thedoc setup (interactive; creates Claude Code Doctor + OpenClaw Doctor)
+#   7. thedoc setup (interactive; creates Claude Code Doctor + OpenClaw Doctor)
+#   8. tmux + project aliases (cc-*, cn-*, dcc-*, dcn-*) via generate-cc-aliases
+#   9. Tailscale (required for agent building, asks for confirmation)
+#  10. Claude Code (required for agent building, asks; verifies PATH)
+#  11. OpenClaw (required for agent building, asks; install not yet scripted)
 #  12. PATH verification across every tool installed
 #  13. Headless test instructions (run after script exits)
 #
@@ -268,6 +268,8 @@ else
 fi
 verify_path brew
 
+press_enter "Press enter to continue, sir; next I'll install Google Chrome"
+
 # === 2. Chrome ===
 hd "Step 2: Google Chrome"
 if [[ -d "/Applications/Google Chrome.app" ]]; then
@@ -278,6 +280,8 @@ else
   sub_end "brew install google-chrome"
   ok "Installed Google Chrome."
 fi
+
+press_enter "Press enter to continue, sir; next we set up the agent's Google account and Chrome Remote Desktop"
 
 # === 3. Google account + Chrome Remote Desktop (manual) ===
 hd "Step 3: Agent Google account and Chrome Remote Desktop"
@@ -356,6 +360,8 @@ else
 fi
 verify_path git
 
+press_enter "Press enter to continue, sir; next we create the claudeProjects folder layout"
+
 # === 5. claudeProjects folder layout ===
 hd "Step 5: ~/claudeProjects layout"
 say ""
@@ -391,6 +397,8 @@ say "${BOLD}If you want to recreate this layout yourself later:${NC}"
 say "  mkdir -p ~/claudeProjects/{claudeDoctor,openClawDoctor}"
 say "  mkdir -p ~/.claude && touch ~/.claude/CLAUDE.md"
 
+press_enter "Press enter to continue, sir; next we clone thedoc, the shared knowledge repo"
+
 # === 6. Clone thedoc ===
 hd "Step 6: thedoc"
 say ""
@@ -425,8 +433,46 @@ else
   fi
 fi
 
-# === 7. tmux + project aliases ===
-hd "Step 7: tmux and project aliases"
+press_enter "Press enter to continue, sir; next we'll install the doctors that help you fix things when they break"
+
+# === 7. thedoc setup (creates doctor instances) ===
+hd "Step 7: thedoc setup"
+say ""
+say "${BOLD}What thedoc does:${NC} thedoc is the framework that creates and"
+say "maintains 'doctor' agents, specialized Claude Code instances that"
+say "diagnose and configure their respective tools. There is a Claude Code"
+say "Doctor (for diagnosing Claude Code itself) and an OpenClaw Doctor"
+say "(for OpenClaw). When something is misbehaving, you go talk to the"
+say "appropriate doctor."
+say ""
+say "We cloned thedoc into $CLAUDE_PROJECTS_DIR/thedoc earlier. Now we run"
+say "its setup so it can populate the doctor folders we created in step 5."
+say "thedoc setup is interactive: it asks which doctors to set up and where."
+say ""
+
+if confirm "Shall I run thedoc setup now, sir? (required for agent building)"; then
+  say "Running thedoc setup. The output that follows is from thedoc, not"
+  say "from this bootstrap script. Do read its prompts carefully."
+  say ""
+  sub_begin "thedoc setup"
+  bash "$CLAUDE_PROJECTS_DIR/thedoc/thedoc" setup </dev/tty
+  sub_end "thedoc setup"
+  ok "thedoc setup complete."
+
+  if [[ -x "$HOME/.local/bin/generate-cc-aliases" ]]; then
+    say "Refreshing project aliases in case thedoc setup created new folders..."
+    "$HOME/.local/bin/generate-cc-aliases" >/dev/null
+    ok "Aliases refreshed."
+  fi
+else
+  warn "Skipping thedoc setup. Run later with:"
+  warn "  bash $CLAUDE_PROJECTS_DIR/thedoc/thedoc setup"
+fi
+
+press_enter "Press enter to continue, sir; next we'll install tmux and the project aliases"
+
+# === 8. tmux + project aliases ===
+hd "Step 8: tmux and project aliases"
 say ""
 say "${BOLD}Setting up the standard project alias pattern from thedoc.${NC}"
 say "For every folder under ~/claudeProjects, the generator creates four"
@@ -514,9 +560,11 @@ say ""
 say "${BOLD}Aliases load in NEW Terminal windows.${NC} See the very end of"
 say "this script for how to load them in your CURRENT Terminal."
 
-# === 8. Tailscale (required for agent building) ===
+press_enter "Press enter to continue, sir; next is Tailscale, the private network for SSH between your devices"
+
+# === 9. Tailscale (required for agent building) ===
 INSTALLED_TAILSCALE="no"
-hd "Step 8: Tailscale"
+hd "Step 9: Tailscale"
 say ""
 say "${BOLD}What is Tailscale?${NC} A private, encrypted virtual network"
 say "that lets your devices talk to each other as if they were all on the"
@@ -547,7 +595,7 @@ if confirm "Shall I install Tailscale, sir? (required for agent building)"; then
   ok "Tailscale install complete. Now we walk through three setup steps."
   say ""
 
-  say "${BOLD}8a. Create your Tailscale account and sign in on this Mac.${NC}"
+  say "${BOLD}9a. Create your Tailscale account and sign in on this Mac.${NC}"
   say ""
   say "Open Tailscale via Spotlight (Cmd+Space, type 'Tailscale', enter)"
   say "or by clicking the Tailscale icon that should now appear in your"
@@ -568,7 +616,7 @@ if confirm "Shall I install Tailscale, sir? (required for agent building)"; then
   press_enter "Press enter when this Mac shows 'Connected' in Tailscale, sir"
 
   say ""
-  say "${BOLD}8b. Invite Will so the EH team can SSH in for support.${NC}"
+  say "${BOLD}9b. Invite Will so the EH team can SSH in for support.${NC}"
   say ""
   say "Stay signed in to the agent's Google account in your browser, and"
   say "open this URL:"
@@ -586,7 +634,7 @@ if confirm "Shall I install Tailscale, sir? (required for agent building)"; then
   press_enter "Press enter when the invite has been sent, sir"
 
   say ""
-  say "${BOLD}8c. Set up your own devices to reach this Mac.${NC}"
+  say "${BOLD}9c. Set up your own devices to reach this Mac.${NC}"
   say ""
   say "On your personal computer (and phone, laptop, etc.), you will"
   say "install Tailscale, but ${BOLD}DO NOT sign in with the agent's Google"
@@ -634,9 +682,9 @@ else
   warn "Skipping Tailscale. Install later: brew install --cask tailscale"
 fi
 
-# === 9. Claude Code (required for agent building, with PATH verification) ===
+# === 10. Claude Code (required for agent building, with PATH verification) ===
 INSTALLED_CLAUDE_CODE="no"
-hd "Step 9: Claude Code"
+hd "Step 10: Claude Code"
 if confirm "Shall I install Claude Code, sir? (required for agent building)"; then
   if ! command -v node >/dev/null 2>&1; then
     say "Node not found; installing via Homebrew."
@@ -666,8 +714,10 @@ else
   warn "  npm install -g @anthropic-ai/claude-code"
 fi
 
-# === 10. OpenClaw (required for agent building, install not yet scripted) ===
-hd "Step 10: OpenClaw"
+press_enter "Press enter to continue, sir; next is OpenClaw"
+
+# === 11. OpenClaw (required for agent building, install not yet scripted) ===
+hd "Step 11: OpenClaw"
 if confirm "Shall I install OpenClaw, sir? (required for agent building)"; then
   warn "OpenClaw install is not yet scripted in this bootstrap."
   warn "Email $CONTACT_EMAIL for the install command, then run it after this script finishes."
@@ -675,38 +725,7 @@ else
   warn "Skipping OpenClaw."
 fi
 
-# === 11. thedoc setup (creates doctor instances) ===
-hd "Step 11: thedoc setup"
-say ""
-say "${BOLD}What thedoc does:${NC} thedoc is the framework that creates and"
-say "maintains 'doctor' agents - specialized Claude Code instances that"
-say "diagnose and configure their respective tools. There is a Claude Code"
-say "Doctor (for diagnosing Claude Code itself) and an OpenClaw Doctor"
-say "(for OpenClaw)."
-say ""
-say "We cloned thedoc into $CLAUDE_PROJECTS_DIR/thedoc earlier. Now we run"
-say "its setup so it can populate the doctor folders we created in step 5."
-say "thedoc setup is interactive: it asks which doctors to set up and where."
-say ""
-
-if confirm "Shall I run thedoc setup now, sir? (required for agent building)"; then
-  say "Running thedoc setup. The output that follows is from thedoc, not"
-  say "from this bootstrap script. Read its prompts carefully."
-  say ""
-  sub_begin "thedoc setup"
-  bash "$CLAUDE_PROJECTS_DIR/thedoc/thedoc" setup </dev/tty
-  sub_end "thedoc setup"
-  ok "thedoc setup complete."
-
-  if [[ -x "$HOME/.local/bin/generate-cc-aliases" ]]; then
-    say "Refreshing project aliases in case thedoc setup created new folders..."
-    "$HOME/.local/bin/generate-cc-aliases" >/dev/null
-    ok "Aliases refreshed."
-  fi
-else
-  warn "Skipping thedoc setup. Run later with:"
-  warn "  bash $CLAUDE_PROJECTS_DIR/thedoc/thedoc setup"
-fi
+press_enter "Press enter to continue, sir; next is the PATH verification across every tool we installed"
 
 # === 12. Final PATH verification ===
 hd "Step 12: PATH verification"
@@ -728,6 +747,8 @@ else
   warn "Some tools could not be resolved. Read the messages above for the specific"
   warn "command and where it should be located."
 fi
+
+press_enter "Press enter to continue, sir; next are the final headless test instructions"
 
 # === 13. Headless acceptance test (instructions only; user runs after exit) ===
 hd "Step 13: Headless test (do this after this script ends)"
