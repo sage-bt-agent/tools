@@ -10,9 +10,9 @@
 #   5. ~/claudeProjects/ folder with claudeDoctor and openClawDoctor subfolders
 #   6. thedoc cloned into ~/claudeProjects/thedoc
 #   7. ~/claudeProjects/aliases.sh (cdcp, cddoc, cdcd, cdocw, cl) sourced from ~/.zshrc
-#   8. Tailscale (optional, asks)
-#   9. Claude Code (optional, asks; verifies it lands on PATH)
-#  10. OpenClaw (optional, asks; install steps not yet scripted)
+#   8. Tailscale (required for agent building, asks for confirmation)
+#   9. Claude Code (required for agent building, asks; verifies PATH)
+#  10. OpenClaw (required for agent building, asks; install not yet scripted)
 #  11. PATH verification across every tool installed
 #
 # Usage on a fresh Mac Terminal:
@@ -434,7 +434,7 @@ say "  edit ~/claudeProjects/aliases.sh, add a line like:"
 say "    alias myname='your full command here'"
 say "  then open a new Terminal (or run: source ~/.zshrc)"
 
-# === 8. Tailscale (optional) ===
+# === 8. Tailscale (required for agent building) ===
 INSTALLED_TAILSCALE="no"
 hd "Step 8: Tailscale"
 say ""
@@ -453,7 +453,7 @@ say ""
 say "${BOLD}Cost:${NC} free for personal use (up to 100 devices, 3 users)."
 say "Setup takes about a minute."
 say ""
-if confirm "Install Tailscale now?"; then
+if confirm "Install Tailscale now? (required for agent building)"; then
   if [[ -d "/Applications/Tailscale.app" ]]; then
     ok "Tailscale.app already in /Applications"
   else
@@ -554,10 +554,10 @@ else
   warn "Skipping Tailscale. Install later: brew install --cask tailscale"
 fi
 
-# === 9. Claude Code (optional, with PATH verification) ===
+# === 9. Claude Code (required for agent building, with PATH verification) ===
 INSTALLED_CLAUDE_CODE="no"
 hd "Step 9: Claude Code"
-if confirm "Install Claude Code now?"; then
+if confirm "Install Claude Code now? (required for agent building)"; then
   if ! command -v node >/dev/null 2>&1; then
     say "Node not found; installing via Homebrew."
     sub_begin "brew install node"
@@ -586,9 +586,9 @@ else
   warn "  npm install -g @anthropic-ai/claude-code"
 fi
 
-# === 10. OpenClaw (optional, install not yet scripted) ===
+# === 10. OpenClaw (required for agent building, install not yet scripted) ===
 hd "Step 10: OpenClaw"
-if confirm "Install OpenClaw now?"; then
+if confirm "Install OpenClaw now? (required for agent building)"; then
   warn "OpenClaw install is not yet scripted in this bootstrap."
   warn "Email $CONTACT_EMAIL for the install command, then run it after this script finishes."
 else
