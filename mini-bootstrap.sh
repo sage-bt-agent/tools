@@ -9,11 +9,13 @@
 #   4. git user.name / user.email (asks if missing)
 #   5. ~/claudeProjects/ folder with claudeDoctor and openClawDoctor subfolders
 #   6. thedoc cloned into ~/claudeProjects/thedoc
-#   7. ~/claudeProjects/aliases.sh (cdcp, cddoc, cdcd, cdocw, cl) sourced from ~/.zshrc
+#   7. tmux + project aliases (cc-*, cn-*, dcc-*, dcn-*) via generate-cc-aliases
 #   8. Tailscale (required for agent building, asks for confirmation)
 #   9. Claude Code (required for agent building, asks; verifies PATH)
 #  10. OpenClaw (required for agent building, asks; install not yet scripted)
-#  11. PATH verification across every tool installed
+#  11. thedoc setup (interactive; creates Claude Code Doctor + OpenClaw Doctor)
+#  12. PATH verification across every tool installed
+#  13. Headless test instructions (run after script exits)
 #
 # Usage on a fresh Mac Terminal:
 #   bash <(curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/mini-bootstrap.sh)
@@ -381,58 +383,94 @@ else
   fi
 fi
 
-# === 7. Aliases ===
-hd "Step 7: aliases"
+# === 7. tmux + project aliases ===
+hd "Step 7: tmux and project aliases"
 say ""
-say "${BOLD}What is an alias?${NC} A short word your shell expands into a"
-say "longer command. Saves typing. After this step, typing 'cdcp' will be"
-say "the same as typing 'cd ~/claudeProjects'."
+say "${BOLD}Setting up the standard project alias pattern from thedoc.${NC}"
+say "For every folder under ~/claudeProjects, the generator creates four"
+say "short shell aliases:"
 say ""
-say "${BOLD}I am writing an aliases file at:${NC}"
-say "  ~/claudeProjects/aliases.sh"
+say "  cc-<project>    continue last Claude Code conversation in <project>"
+say "  cn-<project>    start a new Claude Code conversation in <project>"
+say "  dcc-<project>   same as cc-* but with --dangerously-skip-permissions"
+say "  dcn-<project>   same as cn-* but with --dangerously-skip-permissions"
 say ""
-say "${BOLD}Contents:${NC}"
-say "  cdcp    -> cd ~/claudeProjects                 (your workspace)"
-say "  cddoc   -> cd ~/claudeProjects/thedoc          (the knowledge repo)"
-say "  cdcd    -> cd ~/claudeProjects/claudeDoctor    (CC tooling)"
-say "  cdocw   -> cd ~/claudeProjects/openClawDoctor  (OpenClaw tooling)"
-say "  cl      -> claude                              (launch Claude Code)"
+say "Each alias opens a named tmux window inside a single 'claude' tmux"
+say "session. If the window for that project already exists, the alias"
+say "switches to it instead of duplicating. So you can keep many concurrent"
+say "Claude Code sessions across many projects in one tmux session."
 say ""
-say "${BOLD}Then I add a single line to ~/.zshrc${NC} that sources this"
-say "file. ~/.zshrc is the config file zsh (your default shell on macOS)"
-say "reads at startup. Sourcing the aliases file there means the aliases"
-say "are loaded automatically in every new Terminal window."
+say "Example: with a folder ~/claudeProjects/claudeDoctor, you'll get"
+say "aliases cc-claudeDoctor, cn-claudeDoctor, dcc-claudeDoctor, and"
+say "dcn-claudeDoctor."
+say ""
+say "${BOLD}First, install tmux${NC} (the terminal multiplexer the aliases"
+say "use under the hood)."
 say ""
 
-ALIASES_FILE="$CLAUDE_PROJECTS_DIR/aliases.sh"
-cat > "$ALIASES_FILE" <<'ALIASES_EOF'
-# Equity Hammer agent-building aliases.
-# Sourced from ~/.zshrc by mini-bootstrap.sh.
-
-alias cdcp='cd ~/claudeProjects'
-alias cddoc='cd ~/claudeProjects/thedoc'
-alias cdcd='cd ~/claudeProjects/claudeDoctor'
-alias cdocw='cd ~/claudeProjects/openClawDoctor'
-alias cl='claude'
-ALIASES_EOF
-ok "Wrote $ALIASES_FILE"
-
-if ! grep -qF "claudeProjects/aliases.sh" "$HOME/.zshrc" 2>/dev/null; then
-  printf '\n# Equity Hammer aliases\n[ -f "%s" ] && source "%s"\n' \
-    "$ALIASES_FILE" "$ALIASES_FILE" >> "$HOME/.zshrc"
-  ok "Added source line to ~/.zshrc"
+if command -v tmux >/dev/null 2>&1; then
+  ok "tmux already installed: $(tmux -V)"
 else
-  ok "~/.zshrc already sources $ALIASES_FILE (skipping)"
+  sub_begin "brew install tmux"
+  brew install tmux
+  sub_end "brew install tmux"
+  ok "Installed tmux $(tmux -V)"
 fi
+
 say ""
-say "${BOLD}Important:${NC} aliases load in NEW Terminal windows. The Terminal"
-say "you are using right now still has the old config; open a fresh window"
-say "after this script finishes to start using the aliases."
+say "${BOLD}Now installing the alias generator${NC} from the cloned thedoc"
+say "repo. We swap the projects directory inside the script so it scans"
+say "~/claudeProjects/ instead of thedoc's default ~/GitHub/."
 say ""
-say "${BOLD}To add your own alias later:${NC}"
-say "  edit ~/claudeProjects/aliases.sh, add a line like:"
-say "    alias myname='your full command here'"
-say "  then open a new Terminal (or run: source ~/.zshrc)"
+
+ALIAS_GEN_SRC="$CLAUDE_PROJECTS_DIR/thedoc/common/templates/generate-cc-aliases"
+ALIAS_GEN_DST="$HOME/.local/bin/generate-cc-aliases"
+ALIAS_FILE="$HOME/.cc-project-aliases"
+
+if [[ ! -f "$ALIAS_GEN_SRC" ]]; then
+  err "Cannot find $ALIAS_GEN_SRC"
+  err "Step 6 (clone thedoc) may have failed. Skipping alias setup."
+else
+  mkdir -p "$HOME/.local/bin"
+  sed 's|HOME/GitHub|HOME/claudeProjects|g' "$ALIAS_GEN_SRC" > "$ALIAS_GEN_DST"
+  chmod +x "$ALIAS_GEN_DST"
+  ok "Installed alias generator at $ALIAS_GEN_DST"
+
+  # Make sure ~/.local/bin is on PATH (in .zprofile so future shells see it,
+  # and exported now so the generator can be invoked from anywhere later).
+  if ! grep -qF '.local/bin' "$HOME/.zprofile" 2>/dev/null; then
+    {
+      printf '\n# user-installed scripts\n'
+      printf 'export PATH="$HOME/.local/bin:$PATH"\n'
+    } >> "$HOME/.zprofile"
+    ok "Added ~/.local/bin to PATH in ~/.zprofile"
+  fi
+  export PATH="$HOME/.local/bin:$PATH"
+
+  say "Running the generator to create initial aliases..."
+  sub_begin "generate-cc-aliases"
+  "$ALIAS_GEN_DST"
+  sub_end "generate-cc-aliases"
+  ok "Aliases written to $ALIAS_FILE"
+
+  if ! grep -qF ".cc-project-aliases" "$HOME/.zshrc" 2>/dev/null; then
+    {
+      printf '\n# Project aliases (regenerate with: generate-cc-aliases)\n'
+      printf '[ -f "%s" ] && source "%s"\n' "$ALIAS_FILE" "$ALIAS_FILE"
+    } >> "$HOME/.zshrc"
+    ok "Added source line to ~/.zshrc"
+  else
+    ok "~/.zshrc already sources $ALIAS_FILE (skipping)"
+  fi
+fi
+
+say ""
+say "${BOLD}When you create a new project folder under ~/claudeProjects,${NC}"
+say "regenerate aliases:"
+say "  generate-cc-aliases  &&  source ~/.zshrc"
+say ""
+say "${BOLD}Aliases load in NEW Terminal windows.${NC} See the very end of"
+say "this script for how to load them in your CURRENT Terminal."
 
 # === 8. Tailscale (required for agent building) ===
 INSTALLED_TAILSCALE="no"
@@ -595,8 +633,41 @@ else
   warn "Skipping OpenClaw."
 fi
 
-# === 11. Final PATH verification ===
-hd "Step 11: PATH verification"
+# === 11. thedoc setup (creates doctor instances) ===
+hd "Step 11: thedoc setup"
+say ""
+say "${BOLD}What thedoc does:${NC} thedoc is the framework that creates and"
+say "maintains 'doctor' agents - specialized Claude Code instances that"
+say "diagnose and configure their respective tools. There is a Claude Code"
+say "Doctor (for diagnosing Claude Code itself) and an OpenClaw Doctor"
+say "(for OpenClaw)."
+say ""
+say "We cloned thedoc into $CLAUDE_PROJECTS_DIR/thedoc earlier. Now we run"
+say "its setup so it can populate the doctor folders we created in step 5."
+say "thedoc setup is interactive: it asks which doctors to set up and where."
+say ""
+
+if confirm "Run thedoc setup now? (required for agent building)"; then
+  say "Running thedoc setup. The output that follows is from thedoc, not"
+  say "from this bootstrap script. Read its prompts carefully."
+  say ""
+  sub_begin "thedoc setup"
+  bash "$CLAUDE_PROJECTS_DIR/thedoc/thedoc" setup </dev/tty
+  sub_end "thedoc setup"
+  ok "thedoc setup complete."
+
+  if [[ -x "$HOME/.local/bin/generate-cc-aliases" ]]; then
+    say "Refreshing project aliases in case thedoc setup created new folders..."
+    "$HOME/.local/bin/generate-cc-aliases" >/dev/null
+    ok "Aliases refreshed."
+  fi
+else
+  warn "Skipping thedoc setup. Run later with:"
+  warn "  bash $CLAUDE_PROJECTS_DIR/thedoc/thedoc setup"
+fi
+
+# === 12. Final PATH verification ===
+hd "Step 12: PATH verification"
 say "Confirming each installed tool is on PATH. If anything is missing,"
 say "it has been added to ~/.zprofile and exported for the current shell;"
 say "open a fresh Terminal window for the change to apply globally."
@@ -616,8 +687,8 @@ else
   warn "command and where it should be located."
 fi
 
-# === 12. Headless acceptance test (instructions only; user runs after exit) ===
-hd "Step 12: Headless test (do this after this script ends)"
+# === 13. Headless acceptance test (instructions only; user runs after exit) ===
+hd "Step 13: Headless test (do this after this script ends)"
 say ""
 say "Final test: confirm this Mac works fully without keyboard, mouse, or"
 say "monitor. That is the actual usage pattern; the Mac will sit in a"
@@ -646,28 +717,35 @@ say ""
 # === Done ===
 hd "Done"
 say "Layout ready under: $CLAUDE_PROJECTS_DIR"
-say "  - claudeDoctor/"
-say "  - openClawDoctor/"
-[[ -d "$CLAUDE_PROJECTS_DIR/thedoc" ]] && say "  - thedoc/  (cloned)"
+say "  - claudeDoctor/         (Claude Code Doctor instance)"
+say "  - openClawDoctor/       (OpenClaw Doctor instance)"
+[[ -d "$CLAUDE_PROJECTS_DIR/thedoc" ]] && say "  - thedoc/               (cloned framework)"
 say ""
-say "Aliases (open a new Terminal window first, then try):"
-say "  cdcp    -> cd ~/claudeProjects"
-say "  cddoc   -> cd ~/claudeProjects/thedoc"
-say "  cdcd    -> cd ~/claudeProjects/claudeDoctor"
-say "  cdocw   -> cd ~/claudeProjects/openClawDoctor"
-say "  cl      -> claude"
+say "Project aliases generated (per folder under claudeProjects):"
+say "  cc-<project>    continue last Claude Code session in that project"
+say "  cn-<project>    start a new Claude Code session in that project"
+say "  dcc-<project>   continue, with --dangerously-skip-permissions"
+say "  dcn-<project>   new, with --dangerously-skip-permissions"
+say ""
+say "Re-run 'generate-cc-aliases' anytime you add a new project folder."
 say ""
 if [[ "$INSTALLED_TAILSCALE" == "yes" ]]; then
-  say "Chrome Remote Desktop: this Mac should be reachable from any device"
-  say "signed in to the agent's Google account, at $REMOTE_DESKTOP_URL"
+  say "Chrome Remote Desktop: this Mac is reachable from any device signed"
+  say "in to the agent's Google account, at $REMOTE_DESKTOP_URL"
   say "Tailscale: SSH from any device signed in to your tailnet."
+  say ""
 fi
+
+# Big visible final step: how to load aliases NOW without opening a new Terminal.
+printf "\n${HAMMER}${BOLD}═══════════════════════════════════════════════════════════════${NC}\n" >&2
+printf "${ON_HAMMER}  LOAD ALIASES NOW  ${NC}  ${HAMMER}${BOLD}in this same Terminal${NC}\n" >&2
+printf "${HAMMER}${BOLD}═══════════════════════════════════════════════════════════════${NC}\n" >&2
 say ""
-if command -v claude >/dev/null 2>&1; then
-  say "Next: open a NEW Terminal window, type 'cdcp' to enter the workspace,"
-  say "then 'cl' to launch Claude Code."
-else
-  say "Next: install Claude Code (re-run this script and answer Y to step 9) when you are ready."
-fi
+say "After this script ends, copy and paste this single line to load the"
+say "aliases right now (no need to open a new Terminal):"
+say ""
+printf "    ${BOLD}source ~/.zshrc${NC}\n" >&2
+say ""
+say "Or just open a fresh Terminal window, aliases load there automatically."
 say ""
 ok "All set."
