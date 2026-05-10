@@ -49,19 +49,57 @@ else
   BOLD=""; DIM=""; GREEN=""; YELLOW=""; RED=""; BLUE=""; HAMMER=""; ON_HAMMER=""; NC=""
 fi
 
-PFX="${HAMMER}▶ EH${NC}"
+PFX="${HAMMER}▶ Jarvis${NC}"
 
-say()  { printf "%s  %s\n" "$PFX" "$1" >&2; }
-ok()   { printf "%s  ${GREEN}✓${NC}  %s\n" "$PFX" "$1" >&2; }
-warn() { printf "%s  ${YELLOW}!${NC}  %s\n" "$PFX" "$1" >&2; }
-err()  { printf "%s  ${RED}✗${NC}  %s\n" "$PFX" "$1" >&2; }
+# Typed-output effect: every line of script narration streams in
+# character-by-character so it feels like the agent is typing it out.
+# Disable by exporting TYPE_SPEED=0 before running. Subprocess output
+# (brew, npm, git) is NOT typed; that streams at its natural pace.
+TYPE_SPEED="${TYPE_SPEED:-0.006}"
+
+# type_text streams content char-by-char to stderr. ANSI escape sequences
+# are emitted atomically (otherwise the terminal renders garbled colors).
+# Uses perl, which ships with macOS by default; fast enough at this scale.
+type_text() {
+  local text="$1"
+  if [[ "$TYPE_SPEED" == "0" ]] || ! [[ -t 2 ]] || ! command -v perl >/dev/null 2>&1; then
+    printf "%s" "$text" >&2
+    return
+  fi
+  TYPE_TEXT="$text" TYPE_SPEED_VAL="$TYPE_SPEED" perl -e '
+    use strict; use warnings;
+    use Time::HiRes qw(usleep);
+    my $text  = $ENV{TYPE_TEXT} // "";
+    my $delay = ($ENV{TYPE_SPEED_VAL} // 0.006) * 1_000_000;
+    select STDERR; $| = 1;
+    my $i = 0;
+    my $len = length($text);
+    while ($i < $len) {
+      my $c = substr($text, $i, 1);
+      if ($c eq "\033" && substr($text, $i) =~ /^(\033\[[0-9;?]*[a-zA-Z])/) {
+        # Emit the entire ANSI escape as one unit (no delay).
+        print STDERR $1;
+        $i += length($1);
+      } else {
+        print STDERR $c;
+        usleep($delay) unless $c eq "\n";
+        $i++;
+      }
+    }
+  '
+}
+
+say()  { printf "%s  " "$PFX" >&2; type_text "$1"; printf "\n" >&2; }
+ok()   { printf "%s  ${GREEN}✓${NC}  " "$PFX" >&2; type_text "$1"; printf "\n" >&2; }
+warn() { printf "%s  ${YELLOW}!${NC}  " "$PFX" >&2; type_text "$1"; printf "\n" >&2; }
+err()  { printf "%s  ${RED}✗${NC}  " "$PFX" >&2; type_text "$1"; printf "\n" >&2; }
 
 hd() {
   # Big banner header so step transitions are impossible to miss.
   local msg="$1"
   printf "\n" >&2
   printf "${HAMMER}${BOLD}═══════════════════════════════════════════════════════════════${NC}\n" >&2
-  printf "${ON_HAMMER}  EH BOOTSTRAP  ${NC}  ${HAMMER}${BOLD}%s${NC}\n" "$msg" >&2
+  printf "${ON_HAMMER}  EH JARVIS AGENT SETUP  ${NC}  ${HAMMER}${BOLD}%s${NC}\n" "$msg" >&2
   printf "${HAMMER}${BOLD}═══════════════════════════════════════════════════════════════${NC}\n" >&2
 }
 
@@ -171,27 +209,31 @@ trap 'err "Script aborted on line $LINENO"; exit 1' ERR
 
 # === preflight ===
 hd "Equity Hammer Mac Mini bootstrap"
-say "Idempotent. Re-running it skips anything already done."
+say "At your service, sir. I shall walk you through the setup of this"
+say "Mac mini as your agent dev box."
 say ""
-say "All script output is prefixed with ${HAMMER}▶ EH${NC}. Anything else"
+say "Everything I say is prefixed with ${HAMMER}▶ Jarvis${NC}. Anything else"
 say "you see (Homebrew progress, npm output, git messages) is from the"
-say "underlying installers, not from this script. The dimmed lines"
+say "underlying installers, not from me. The dimmed lines"
 say "${DIM}─── X output below/above ───${NC} bracket those external messages."
 say ""
-say "What you will be asked for during the run:"
-say "  - Your Mac password (Homebrew install needs sudo)."
-say "  - One pause to open Chrome, sign in to the agent's Google account,"
-say "    and set up Chrome Remote Desktop."
-say "  - Your name and email (for git commits)."
-say "  - Yes/no on Tailscale, Claude Code, OpenClaw."
+say "${BOLD}The run is idempotent.${NC} If you stop midway and start again"
+say "later, I shall skip whatever has already been done."
+say ""
+say "I shall require the following from you along the way:"
+say "  - Your Mac password (Homebrew installation needs sudo)."
+say "  - A brief pause to open Chrome, sign in to the agent's Google"
+say "    account, and arrange Chrome Remote Desktop."
+say "  - Your name and email, for git commit attribution."
+say "  - Your decision on Tailscale, Claude Code, and OpenClaw."
 say ""
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
-  err "macOS only. Detected: $(uname -s)"
+  err "macOS only, I'm afraid. This appears to be: $(uname -s)"
   exit 1
 fi
 
-confirm "Ready to begin?" || { warn "Aborted by user."; exit 0; }
+confirm "Shall we proceed, sir?" || { warn "As you wish, sir. Standing down."; exit 0; }
 
 # === 1. Homebrew (auto-installs Xcode CLT as a dep) ===
 hd "Step 1: Homebrew"
@@ -257,7 +299,7 @@ say ""
 say "${BOLD}Recommended:${NC} use the SAME password as your Mac login. One password"
 say "to remember (and to store in 1Password / LastPass) for both."
 say ""
-press_enter "Press enter once you are signed in to Chrome with the agent's Google account"
+press_enter "Press enter when you are signed in to Chrome with the agent's Google account, sir"
 
 say ""
 say "${BOLD}3b. Set up Chrome Remote Desktop on this Mac.${NC}"
@@ -272,7 +314,7 @@ say "You'll be asked for a ${BOLD}6-digit PIN${NC}. This PIN is for ${BOLD}YOU${
 say "into this Mac remotely later. It is NOT shared with support people."
 say "Pick something memorable but not easily guessable."
 say ""
-press_enter "Press enter once this Mac shows as 'Online' in your Remote Desktop list"
+press_enter "Press enter when this Mac shows as 'Online' in your Remote Desktop list, sir"
 
 say ""
 say "${BOLD}3c. Verify remote access from your everyday computer.${NC}"
@@ -291,7 +333,7 @@ say "  5. You should see this Mac Mini in the 'Remote devices' list."
 say "  6. Click it. Enter the 6-digit PIN you set in step 3b."
 say "  7. You should see this Mac's screen on your work computer."
 say ""
-press_enter "Press enter once you have successfully connected from another device"
+press_enter "Press enter when you have successfully connected from another device, sir"
 
 # === 4. git config ===
 hd "Step 4: git config"
@@ -491,7 +533,7 @@ say ""
 say "${BOLD}Cost:${NC} free for personal use (up to 100 devices, 3 users)."
 say "Setup takes about a minute."
 say ""
-if confirm "Install Tailscale now? (required for agent building)"; then
+if confirm "Shall I install Tailscale, sir? (required for agent building)"; then
   if [[ -d "/Applications/Tailscale.app" ]]; then
     ok "Tailscale.app already in /Applications"
   else
@@ -523,7 +565,7 @@ if confirm "Install Tailscale now? (required for agent building)"; then
   say "${BOLD}Important:${NC} create your OWN Tailscale account here. Do not"
   say "join someone else's tailnet."
   say ""
-  press_enter "Press enter once this Mac shows 'Connected' in Tailscale"
+  press_enter "Press enter when this Mac shows 'Connected' in Tailscale, sir"
 
   say ""
   say "${BOLD}8b. Invite Will so the EH team can SSH in for support.${NC}"
@@ -541,7 +583,7 @@ if confirm "Install Tailscale now? (required for agent building)"; then
   say "appear in your tailnet and the EH team can SSH into this Mac"
   say "whenever you need help."
   say ""
-  press_enter "Press enter once you have sent the invite"
+  press_enter "Press enter when the invite has been sent, sir"
 
   say ""
   say "${BOLD}8c. Set up your own devices to reach this Mac.${NC}"
@@ -587,7 +629,7 @@ if confirm "Install Tailscale now? (required for agent building)"; then
   say "but your personal devices are NOT exposed to the agent's tailnet."
   say "You access the agent; the agent does not access you."
   say ""
-  press_enter "Press enter once you have invited your personal email and signed in on at least one personal device"
+  press_enter "Press enter when you have invited your personal email and signed in on at least one personal device, sir"
 else
   warn "Skipping Tailscale. Install later: brew install --cask tailscale"
 fi
@@ -595,7 +637,7 @@ fi
 # === 9. Claude Code (required for agent building, with PATH verification) ===
 INSTALLED_CLAUDE_CODE="no"
 hd "Step 9: Claude Code"
-if confirm "Install Claude Code now? (required for agent building)"; then
+if confirm "Shall I install Claude Code, sir? (required for agent building)"; then
   if ! command -v node >/dev/null 2>&1; then
     say "Node not found; installing via Homebrew."
     sub_begin "brew install node"
@@ -606,7 +648,7 @@ if confirm "Install Claude Code now? (required for agent building)"; then
 
   if command -v claude >/dev/null 2>&1; then
     ok "Claude Code already installed: $(claude --version 2>&1 | head -1)"
-    if confirm "Update to latest?"; then
+    if confirm "Shall I update to the latest, sir?"; then
       sub_begin "npm install -g claude-code"
       npm install -g @anthropic-ai/claude-code
       sub_end "npm install -g claude-code"
@@ -626,7 +668,7 @@ fi
 
 # === 10. OpenClaw (required for agent building, install not yet scripted) ===
 hd "Step 10: OpenClaw"
-if confirm "Install OpenClaw now? (required for agent building)"; then
+if confirm "Shall I install OpenClaw, sir? (required for agent building)"; then
   warn "OpenClaw install is not yet scripted in this bootstrap."
   warn "Email $CONTACT_EMAIL for the install command, then run it after this script finishes."
 else
@@ -647,7 +689,7 @@ say "its setup so it can populate the doctor folders we created in step 5."
 say "thedoc setup is interactive: it asks which doctors to set up and where."
 say ""
 
-if confirm "Run thedoc setup now? (required for agent building)"; then
+if confirm "Shall I run thedoc setup now, sir? (required for agent building)"; then
   say "Running thedoc setup. The output that follows is from thedoc, not"
   say "from this bootstrap script. Read its prompts carefully."
   say ""
@@ -748,4 +790,4 @@ printf "    ${BOLD}source ~/.zshrc${NC}\n" >&2
 say ""
 say "Or just open a fresh Terminal window, aliases load there automatically."
 say ""
-ok "All set."
+ok "All wrapped up here, sir. A pleasure, as always."
