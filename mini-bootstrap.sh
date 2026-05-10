@@ -450,47 +450,46 @@ say "its setup so it can populate the doctor folders we created in step 5."
 say "thedoc setup is interactive: it asks which doctors to set up and where."
 say ""
 
-if confirm "Shall I run thedoc setup now, sir? (required for agent building)"; then
-  say "Running thedoc setup. The output that follows is from thedoc, not"
-  say "from this bootstrap script. Do read its prompts carefully."
-  say ""
-  sub_begin "thedoc setup"
-  bash "$CLAUDE_PROJECTS_DIR/thedoc/thedoc" setup </dev/tty
-  sub_end "thedoc setup"
-  ok "thedoc setup complete."
-
-  if [[ -x "$HOME/.local/bin/generate-cc-aliases" ]]; then
-    say "Refreshing project aliases in case thedoc setup created new folders..."
-    "$HOME/.local/bin/generate-cc-aliases" >/dev/null
-    ok "Aliases refreshed."
-  fi
-else
-  warn "Skipping thedoc setup. Run later with:"
-  warn "  bash $CLAUDE_PROJECTS_DIR/thedoc/thedoc setup"
-fi
+warn "thedoc's interactive setup currently has a known bug (unbound"
+warn "variable in dirs[@] when there are no existing project folders),"
+warn "so I'll skip running it from this bootstrap for now."
+say ""
+say "When the bug is sorted, you can run it any time:"
+say "  bash $CLAUDE_PROJECTS_DIR/thedoc/thedoc setup"
+say ""
+say "Until then, sir, you already have what you need: thedoc is cloned at"
+say "$CLAUDE_PROJECTS_DIR/thedoc and you can read it directly. The"
+say "claudeDoctor and openClawDoctor folders we created in step 5 are"
+say "waiting for the doctors when we're ready to set them up by hand."
 
 press_enter "Press enter to continue, sir; next we'll install tmux and the project aliases"
 
 # === 8. tmux + project aliases ===
 hd "Step 8: tmux and project aliases"
 say ""
-say "${BOLD}Setting up the standard project alias pattern from thedoc.${NC}"
-say "For every folder under ~/claudeProjects, the generator creates four"
-say "short shell aliases:"
+say "${BOLD}Setting up project aliases.${NC} For every folder under"
+say "~/claudeProjects, the generator creates eight short shell aliases"
+say "in two flavors:"
 say ""
+say "${BOLD}Direct (current terminal, no tmux):${NC}"
 say "  cc-<project>    continue last Claude Code conversation in <project>"
-say "  cn-<project>    start a new Claude Code conversation in <project>"
-say "  dcc-<project>   same as cc-* but with --dangerously-skip-permissions"
-say "  dcn-<project>   same as cn-* but with --dangerously-skip-permissions"
+say "  cn-<project>    start a new Claude Code conversation"
+say "  dcc-<project>   cc-* plus --dangerously-skip-permissions"
+say "  dcn-<project>   cn-* plus --dangerously-skip-permissions"
 say ""
-say "Each alias opens a named tmux window inside a single 'claude' tmux"
-say "session. If the window for that project already exists, the alias"
-say "switches to it instead of duplicating. So you can keep many concurrent"
-say "Claude Code sessions across many projects in one tmux session."
+say "${BOLD}Inside tmux (preferred when SSH'd in from a phone):${NC}"
+say "  tcc-<project>   continue, in a named tmux window in the 'claude' session"
+say "  tcn-<project>   new conversation, in tmux"
+say "  tdcc-<project>  continue, in tmux, --dangerously-skip-permissions"
+say "  tdcn-<project>  new, in tmux, --dangerously-skip-permissions"
 say ""
-say "Example: with a folder ~/claudeProjects/claudeDoctor, you'll get"
-say "aliases cc-claudeDoctor, cn-claudeDoctor, dcc-claudeDoctor, and"
-say "dcn-claudeDoctor."
+say "${BOLD}Why two flavors:${NC} day to day at the Mac, the direct ones are"
+say "fastest. When you SSH in from a phone, the tmux ones survive network"
+say "blips, so you do not lose your session if the connection drops or the"
+say "phone screen sleeps. tmux also lets one session hold many projects."
+say ""
+say "Example: a folder ~/claudeProjects/claudeDoctor produces both"
+say "cc-claudeDoctor and tcc-claudeDoctor (and the cn/dcc/dcn variants)."
 say ""
 say "${BOLD}First, install tmux${NC} (the terminal multiplexer the aliases"
 say "use under the hood)."
@@ -506,50 +505,203 @@ else
 fi
 
 say ""
-say "${BOLD}Now installing the alias generator${NC} from the cloned thedoc"
-say "repo. We swap the projects directory inside the script so it scans"
-say "~/claudeProjects/ instead of thedoc's default ~/GitHub/."
+say "${BOLD}Installing the alias generator at ~/.local/bin/${NC} (this is"
+say "our own version that creates both direct and tmux aliases; thedoc"
+say "ships a similar one but only generates the tmux flavor)."
 say ""
 
-ALIAS_GEN_SRC="$CLAUDE_PROJECTS_DIR/thedoc/common/templates/generate-cc-aliases"
 ALIAS_GEN_DST="$HOME/.local/bin/generate-cc-aliases"
 ALIAS_FILE="$HOME/.cc-project-aliases"
+mkdir -p "$HOME/.local/bin"
 
-if [[ ! -f "$ALIAS_GEN_SRC" ]]; then
-  err "Cannot find $ALIAS_GEN_SRC"
-  err "Step 6 (clone thedoc) may have failed. Skipping alias setup."
+cat > "$ALIAS_GEN_DST" << 'GENERATOR_EOF'
+#!/usr/bin/env bash
+# Generate Claude Code aliases for each project folder under ~/claudeProjects/.
+#
+# Direct (current terminal):     cc-<p>, cn-<p>, dcc-<p>, dcn-<p>
+# Inside tmux session 'claude':  tcc-<p>, tcn-<p>, tdcc-<p>, tdcn-<p>
+#
+# *cc-* / *tcc-* = continue last conversation
+# *cn-* / *tcn-* = new conversation
+# d-prefix       = --dangerously-skip-permissions
+
+PROJECTS_DIR="$HOME/claudeProjects"
+ALIAS_FILE="$HOME/.cc-project-aliases"
+: > "$ALIAS_FILE"
+
+cat >> "$ALIAS_FILE" << 'FUNC'
+_cc_tmux() {
+    local session="claude"
+    local win_name="$1"
+    local work_dir="$2"
+    shift 2
+    local cmd="$*"
+    if ! tmux has-session -t "$session" 2>/dev/null; then
+        tmux new-session -d -s "$session" -n "$win_name" -c "$work_dir" "$cmd"
+        tmux attach-session -t "$session"
+        return
+    fi
+    if tmux list-windows -t "$session" -F '#W' | grep -qx "$win_name"; then
+        if [ -n "$TMUX" ]; then
+            tmux select-window -t "${session}:${win_name}"
+        else
+            tmux attach-session -t "${session}:${win_name}"
+        fi
+        return
+    fi
+    if [ -n "$TMUX" ]; then
+        tmux rename-window "$win_name"
+        cd "$work_dir" || return 1
+        exec $cmd
+        return
+    fi
+    tmux new-window -t "$session" -n "$win_name" -c "$work_dir" "$cmd"
+    tmux attach-session -t "${session}:${win_name}"
+}
+FUNC
+
+for dir in "$PROJECTS_DIR"/*/; do
+    [ -d "$dir" ] || continue
+    folder_name="$(basename "$dir")"
+    [[ "$folder_name" == .* ]] && continue
+    [[ "$folder_name" == _* ]] && continue
+    short="$(echo "$folder_name" | sed 's/\([a-zA-Z0-9]\)[a-zA-Z0-9]*/\1/g; s/-//g')"
+    work_dir="${dir%/}"
+
+    # Direct aliases (no tmux)
+    echo "alias cc-${folder_name}='cd \"${work_dir}\" && claude --continue'" >> "$ALIAS_FILE"
+    echo "alias cn-${folder_name}='cd \"${work_dir}\" && claude'" >> "$ALIAS_FILE"
+    echo "alias dcc-${folder_name}='cd \"${work_dir}\" && claude --dangerously-skip-permissions --continue'" >> "$ALIAS_FILE"
+    echo "alias dcn-${folder_name}='cd \"${work_dir}\" && claude --dangerously-skip-permissions'" >> "$ALIAS_FILE"
+
+    # tmux aliases (t-prefix)
+    echo "alias tcc-${folder_name}='_cc_tmux \"${short}\" \"${work_dir}\" claude --continue'" >> "$ALIAS_FILE"
+    echo "alias tcn-${folder_name}='_cc_tmux \"${short}\" \"${work_dir}\" claude'" >> "$ALIAS_FILE"
+    echo "alias tdcc-${folder_name}='_cc_tmux \"${short}\" \"${work_dir}\" claude --dangerously-skip-permissions --continue'" >> "$ALIAS_FILE"
+    echo "alias tdcn-${folder_name}='_cc_tmux \"${short}\" \"${work_dir}\" claude --dangerously-skip-permissions'" >> "$ALIAS_FILE"
+
+    if [ "$short" != "$folder_name" ]; then
+        echo "alias cc-${short}='cd \"${work_dir}\" && claude --continue'" >> "$ALIAS_FILE"
+        echo "alias cn-${short}='cd \"${work_dir}\" && claude'" >> "$ALIAS_FILE"
+        echo "alias dcc-${short}='cd \"${work_dir}\" && claude --dangerously-skip-permissions --continue'" >> "$ALIAS_FILE"
+        echo "alias dcn-${short}='cd \"${work_dir}\" && claude --dangerously-skip-permissions'" >> "$ALIAS_FILE"
+        echo "alias tcc-${short}='_cc_tmux \"${short}\" \"${work_dir}\" claude --continue'" >> "$ALIAS_FILE"
+        echo "alias tcn-${short}='_cc_tmux \"${short}\" \"${work_dir}\" claude'" >> "$ALIAS_FILE"
+        echo "alias tdcc-${short}='_cc_tmux \"${short}\" \"${work_dir}\" claude --dangerously-skip-permissions --continue'" >> "$ALIAS_FILE"
+        echo "alias tdcn-${short}='_cc_tmux \"${short}\" \"${work_dir}\" claude --dangerously-skip-permissions'" >> "$ALIAS_FILE"
+    fi
+done
+
+# Reminder shown at shell startup
+{
+    echo ""
+    echo "function _cc_project_reminder() {"
+    echo "    echo ''"
+    echo "    echo '  Claude Code project shortcuts:'"
+    echo "    echo '    cc-* / cn-*      direct (no tmux)         continue / new'"
+    echo "    echo '    dcc-* / dcn-*    direct + skip-perms'"
+    echo "    echo '    tcc-* / tcn-*    in tmux session          continue / new'"
+    echo "    echo '    tdcc-* / tdcn-*  in tmux + skip-perms'"
+    echo "    echo ''"
+} >> "$ALIAS_FILE"
+
+for dir in "$PROJECTS_DIR"/*/; do
+    [ -d "$dir" ] || continue
+    folder_name="$(basename "$dir")"
+    [[ "$folder_name" == .* ]] && continue
+    [[ "$folder_name" == _* ]] && continue
+    short="$(echo "$folder_name" | sed 's/\([a-zA-Z0-9]\)[a-zA-Z0-9]*/\1/g; s/-//g')"
+    if [ "$short" != "$folder_name" ]; then
+        echo "    echo '    *${short} or *${folder_name}'" >> "$ALIAS_FILE"
+    else
+        echo "    echo '    *${folder_name}'" >> "$ALIAS_FILE"
+    fi
+done
+
+{
+    echo "    echo ''"
+    echo "}"
+    echo "_cc_project_reminder"
+} >> "$ALIAS_FILE"
+
+echo "# Generated $(date -Iseconds)" >> "$ALIAS_FILE"
+GENERATOR_EOF
+
+chmod +x "$ALIAS_GEN_DST"
+ok "Installed alias generator at $ALIAS_GEN_DST"
+
+# Make sure ~/.local/bin is on PATH (in .zprofile so future shells see it,
+# and exported now so the generator can be invoked from anywhere later).
+if ! grep -qF '.local/bin' "$HOME/.zprofile" 2>/dev/null; then
+  {
+    printf '\n# user-installed scripts\n'
+    printf 'export PATH="$HOME/.local/bin:$PATH"\n'
+  } >> "$HOME/.zprofile"
+  ok "Added ~/.local/bin to PATH in ~/.zprofile"
+fi
+export PATH="$HOME/.local/bin:$PATH"
+
+say "Running the generator to create initial aliases..."
+sub_begin "generate-cc-aliases"
+"$ALIAS_GEN_DST"
+sub_end "generate-cc-aliases"
+ok "Aliases written to $ALIAS_FILE"
+
+if ! grep -qF ".cc-project-aliases" "$HOME/.zshrc" 2>/dev/null; then
+  {
+    printf '\n# Project aliases (regenerate with: generate-cc-aliases)\n'
+    printf '[ -f "%s" ] && source "%s"\n' "$ALIAS_FILE" "$ALIAS_FILE"
+  } >> "$HOME/.zshrc"
+  ok "Added source line to ~/.zshrc"
 else
-  mkdir -p "$HOME/.local/bin"
-  sed 's|HOME/GitHub|HOME/claudeProjects|g' "$ALIAS_GEN_SRC" > "$ALIAS_GEN_DST"
-  chmod +x "$ALIAS_GEN_DST"
-  ok "Installed alias generator at $ALIAS_GEN_DST"
+  ok "~/.zshrc already sources $ALIAS_FILE (skipping)"
+fi
 
-  # Make sure ~/.local/bin is on PATH (in .zprofile so future shells see it,
-  # and exported now so the generator can be invoked from anywhere later).
-  if ! grep -qF '.local/bin' "$HOME/.zprofile" 2>/dev/null; then
-    {
-      printf '\n# user-installed scripts\n'
-      printf 'export PATH="$HOME/.local/bin:$PATH"\n'
-    } >> "$HOME/.zprofile"
-    ok "Added ~/.local/bin to PATH in ~/.zprofile"
-  fi
-  export PATH="$HOME/.local/bin:$PATH"
-
-  say "Running the generator to create initial aliases..."
-  sub_begin "generate-cc-aliases"
-  "$ALIAS_GEN_DST"
-  sub_end "generate-cc-aliases"
-  ok "Aliases written to $ALIAS_FILE"
-
-  if ! grep -qF ".cc-project-aliases" "$HOME/.zshrc" 2>/dev/null; then
-    {
-      printf '\n# Project aliases (regenerate with: generate-cc-aliases)\n'
-      printf '[ -f "%s" ] && source "%s"\n' "$ALIAS_FILE" "$ALIAS_FILE"
-    } >> "$HOME/.zshrc"
-    ok "Added source line to ~/.zshrc"
+say ""
+say "${BOLD}One last thing in this step: phone access.${NC}"
+say ""
+say "Will you ever connect to this Mac from your phone? If so, the t-prefix"
+say "aliases (tcc-, tdcc-, etc.) become essential. tmux keeps a Claude Code"
+say "session alive when your phone disconnects, so you do not lose state"
+say "every time the screen sleeps or you swap networks."
+say ""
+if confirm "Do you plan to connect to this Mac from your phone, sir?"; then
+  say ""
+  if confirm "Are you on Android?"; then
+    say ""
+    say "${BOLD}Recommended: JuiceSSH${NC} (free, in the Play Store)."
+    say "  https://play.google.com/store/apps/details?id=com.sonelli.juicessh"
+    say ""
+    say "Setup: install the app, add a connection to this Mac's Tailscale IP"
+    say "or hostname, sign in with your Mac password (or set up SSH keys"
+    say "later for convenience). Once connected, run any tcc-* or tdcc-*"
+    say "alias to launch Claude Code inside tmux. If your phone drops"
+    say "connection, the session keeps running on the Mac; reconnect later"
+    say "and re-run the same alias to rejoin exactly where you left off."
+    say ""
   else
-    ok "~/.zshrc already sources $ALIAS_FILE (skipping)"
+    say ""
+    say "${BOLD}Recommended: Termius${NC} (small fee, in the App Store)."
+    say "  https://apps.apple.com/app/termius/id549039908"
+    say ""
+    say "Setup: install Termius, add a host using this Mac's Tailscale IP"
+    say "or hostname, sign in. Once connected, run any tcc-* or tdcc-*"
+    say "alias to launch Claude Code inside tmux. If your phone drops"
+    say "connection, the session keeps running on the Mac; reconnect"
+    say "later and re-run the alias to rejoin where you left off."
+    say ""
+    say "Termius is paid (small one-time or subscription fee). Apple's"
+    say "stricter sandboxing makes free iOS SSH clients harder to maintain;"
+    say "the fee is worth it for a polished client. Free mosh-based clients"
+    say "exist if you would prefer to tinker."
+    say ""
   fi
+else
+  say ""
+  say "Right then. The cc-* and dcc-* aliases (no tmux) are all you need"
+  say "for at-the-Mac use. The t-prefix aliases will be there if you change"
+  say "your mind later, sir."
+  say ""
 fi
 
 say ""
