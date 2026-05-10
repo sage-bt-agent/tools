@@ -204,6 +204,30 @@ ask() {
   printf "%s" "${ans:-$default}"
 }
 
+# ack: a heavier confirmation than confirm(). Requires the user to type
+# "I understand" (or "No" to abort). Use this where understanding really
+# matters - typically after an explanation + analogy + preview of what is
+# about to happen.
+ack() {
+  clear_skip
+  local q="$1" ans lower
+  while true; do
+    printf "%s  ${YELLOW}? %s${NC}\n" "$PFX" "$q" >&2
+    printf "%s    Type '${BOLD}I understand${NC}' to continue, or '${BOLD}No${NC}' to abort: " "$PFX" >&2
+    IFS= read -r ans </dev/tty || ans=""
+    lower=$(printf '%s' "$ans" | tr '[:upper:]' '[:lower:]' | sed 's/[[:space:][:punct:]]*$//; s/^[[:space:]]*//')
+    case "$lower" in
+      "i understand"|"iunderstand")
+        return 0 ;;
+      "no"|"n"|"nope")
+        return 1 ;;
+      *)
+        printf "%s  ${YELLOW}!${NC}  Please type exactly 'I understand' or 'No', sir.\n" "$PFX" >&2
+        ;;
+    esac
+  done
+}
+
 # verify_path checks whether <cmd> resolves on PATH.
 # If not, tries to find it via known fallback locations and updates ~/.zprofile.
 # Returns 0 if found (after fixup if needed), 1 if still missing.
@@ -287,16 +311,36 @@ say ""
 say "${BOLD}The run is idempotent.${NC} If you stop midway and start again"
 say "later, I shall skip whatever has already been done."
 say ""
-say "${BOLD}Two small courtesies:${NC}"
+say "${BOLD}An analogy before we start, sir:${NC} think of me as a concierge"
+say "showing you around a new building. I'll narrate as we go, occasionally"
+say "send you in to handle a check-in at one of the desks (Homebrew, npm,"
+say "Tailscale, OpenClaw), then collect you on the other side. Nothing"
+say "will happen on this Mac without me telling you first what it is."
+say ""
+say "${BOLD}Two shortcuts to remember:${NC}"
 say ""
 say "  ${BOLD}SPACE${NC}    if I'm typing too slowly, press SPACE to dump the"
 say "           rest of the current paragraph at once."
 say ""
 say "  ${BOLD}CTRL+C${NC}   if a tool I launched (a wizard, a TUI, anything"
 say "           interactive) leaves you stuck, press CTRL+C. That cancels"
-say "           the stuck tool and hands control back to me. I'll pick up"
-say "           where we were. CTRL+C will NOT kill the whole bootstrap"
-say "           in this case, only the stuck child."
+say "           the stuck tool and hands control back to me. CTRL+C only"
+say "           kills the stuck child here, not the whole bootstrap."
+say ""
+say "${BOLD}A taste of what an interaction looks like:${NC}"
+say ""
+# Direct printf for the preview so the example lines show their own
+# prefixes verbatim instead of inheriting another from say().
+printf "    ${HAMMER}▶ Jarvis${NC}  Installing Homebrew now, sir...\n" >&2
+printf "    ${DIM}─── Homebrew installer output below ───${NC}\n" >&2
+printf "    ==> Cloning into '/usr/local/Homebrew'...\n" >&2
+printf "    ==> Tapping homebrew/core\n" >&2
+printf "    ${DIM}─── Homebrew installer output above ───${NC}\n" >&2
+printf "    ${HAMMER}▶ Jarvis${NC}  ${GREEN}✓${NC}  Homebrew installed.\n" >&2
+printf "    ${HAMMER}▶ Jarvis${NC}  ${YELLOW}? Press enter to continue, sir...${NC}\n" >&2
+say ""
+say "Anything starting with ${HAMMER}▶ Jarvis${NC} is me. Anything inside the"
+say "dimmed bookends is from the tool I just launched."
 say ""
 say "I shall require the following from you along the way:"
 say "  - Your Mac password (Homebrew installation needs sudo)."
@@ -311,7 +355,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-confirm "Shall we proceed, sir?" || { warn "As you wish, sir. Standing down."; exit 0; }
+ack "Shall we proceed, sir?" || { warn "As you wish, sir. Standing down."; exit 0; }
 
 # === 1. Homebrew (auto-installs Xcode CLT as a dep) ===
 hd "Step 1: Homebrew"
