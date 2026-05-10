@@ -8,14 +8,13 @@
 #      then set up Chrome Remote Desktop so the box can be supported remotely
 #   4. git user.name / user.email (asks if missing)
 #   5. ~/claudeProjects/ folder with claudeDoctor and openClawDoctor subfolders
-#   6. thedoc cloned into ~/claudeProjects/thedoc
-#   7. thedoc setup (interactive; creates Claude Code Doctor + OpenClaw Doctor)
-#   8. tmux + project aliases (cc-*, cn-*, dcc-*, dcn-*) via generate-cc-aliases
-#   9. Tailscale (required for agent building, asks for confirmation)
-#  10. Claude Code (required for agent building, asks; verifies PATH)
-#  11. OpenClaw (required for agent building, asks; install not yet scripted)
-#  12. PATH verification across every tool installed
-#  13. Headless test instructions (run after script exits)
+#   6. thedoc + doctors (informational; install via thedoc's own bootstrap)
+#   7. tmux + project aliases (cc-/cn-/dcc-/dcn- direct, tcc-/tcn-/tdcc-/tdcn- in tmux)
+#   8. Tailscale (required for agent building, asks for confirmation)
+#   9. Claude Code (required for agent building, asks; verifies PATH)
+#  10. OpenClaw (required for agent building, asks; install not yet scripted)
+#  11. PATH verification across every tool installed
+#  12. Headless test instructions (run after script exits)
 #
 # Usage on a fresh Mac Terminal:
 #   bash <(curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/mini-bootstrap.sh)
@@ -468,75 +467,34 @@ say "${BOLD}If you want to recreate this layout yourself later:${NC}"
 say "  mkdir -p ~/claudeProjects/{claudeDoctor,openClawDoctor}"
 say "  mkdir -p ~/.claude && touch ~/.claude/CLAUDE.md"
 
-press_enter "Press enter to continue, sir; next we clone thedoc, the shared knowledge repo"
+press_enter "Press enter to continue, sir; next is a quick note about thedoc and the doctor agents"
 
-# === 6. Clone thedoc ===
-hd "Step 6: thedoc"
+# === 6. thedoc + doctors (handled separately) ===
+hd "Step 6: thedoc and the doctor agents"
 say ""
-say "${BOLD}What is thedoc?${NC} A shared knowledge base of agent recipes,"
-say "playbook templates, and reference material we use across all client"
-say "engagements. Having a local copy means Claude Code can read from it"
-say "offline, and you can grep through it instantly."
+say "${BOLD}What thedoc is:${NC} a framework that creates and maintains"
+say "'doctor' agents, specialized Claude Code instances that diagnose and"
+say "configure their respective tools. There is a Claude Code Doctor (for"
+say "diagnosing Claude Code itself) and an OpenClaw Doctor (for OpenClaw)."
+say "When something is misbehaving, you go talk to the appropriate doctor."
 say ""
-say "${BOLD}What 'git clone' does:${NC} downloads a full copy of the repo"
-say "from $THEDOC_REPO_URL into a folder on this Mac. After it is cloned"
-say "you can pull updates anytime with 'git pull' from inside the folder."
+say "${BOLD}Why we are not installing it right now:${NC} thedoc has its own"
+say "bootstrap script that handles the clone and the doctor setup. Running"
+say "that here would just duplicate work, and at the time of writing thedoc"
+say "setup has a known bug (unbound dirs[@] when no project folders exist)."
 say ""
-
-if [[ -d "$CLAUDE_PROJECTS_DIR/thedoc/.git" ]]; then
-  ok "Already cloned at $CLAUDE_PROJECTS_DIR/thedoc (skipping)."
-else
-  say "Cloning into $CLAUDE_PROJECTS_DIR/thedoc..."
-  say ""
-  sub_begin "git clone thedoc"
-  if git clone "$THEDOC_REPO_URL" "$CLAUDE_PROJECTS_DIR/thedoc"; then
-    sub_end "git clone thedoc"
-    ok "Cloned successfully into $CLAUDE_PROJECTS_DIR/thedoc"
-    say ""
-    say "${BOLD}To do this yourself later:${NC}"
-    say "  cd ~/claudeProjects && git clone $THEDOC_REPO_URL"
-    say "${BOLD}To pull updates:${NC}"
-    say "  cd ~/claudeProjects/thedoc && git pull"
-  else
-    sub_end "git clone thedoc"
-    warn "Clone failed. If thedoc is a private repo, message Jarvis at"
-    warn "https://equityhammer.com/Jarvis for access, then re-run this script."
-  fi
-fi
-
-press_enter "Press enter to continue, sir; next we'll install the doctors that help you fix things when they break"
-
-# === 7. thedoc setup (creates doctor instances) ===
-hd "Step 7: thedoc setup"
+say "${BOLD}When you are ready,${NC} run thedoc's bootstrap directly:"
 say ""
-say "${BOLD}What thedoc does:${NC} thedoc is the framework that creates and"
-say "maintains 'doctor' agents, specialized Claude Code instances that"
-say "diagnose and configure their respective tools. There is a Claude Code"
-say "Doctor (for diagnosing Claude Code itself) and an OpenClaw Doctor"
-say "(for OpenClaw). When something is misbehaving, you go talk to the"
-say "appropriate doctor."
+say "  bash <(curl -fsSL https://raw.githubusercontent.com/iamfoehammer/thedoc/main/bootstrap.sh)"
 say ""
-say "We cloned thedoc into $CLAUDE_PROJECTS_DIR/thedoc earlier. Now we run"
-say "its setup so it can populate the doctor folders we created in step 5."
-say "thedoc setup is interactive: it asks which doctors to set up and where."
-say ""
-
-warn "thedoc's interactive setup currently has a known bug (unbound"
-warn "variable in dirs[@] when there are no existing project folders),"
-warn "so I'll skip running it from this bootstrap for now."
-say ""
-say "When the bug is sorted, you can run it any time:"
-say "  bash $CLAUDE_PROJECTS_DIR/thedoc/thedoc setup"
-say ""
-say "Until then, sir, you already have what you need: thedoc is cloned at"
-say "$CLAUDE_PROJECTS_DIR/thedoc and you can read it directly. The"
-say "claudeDoctor and openClawDoctor folders we created in step 5 are"
-say "waiting for the doctors when we're ready to set them up by hand."
+say "It will clone thedoc, install it, and walk you through creating the"
+say "doctor instances inside the claudeDoctor and openClawDoctor folders"
+say "we made in step 5."
 
 press_enter "Press enter to continue, sir; next we'll install tmux and the project aliases"
 
-# === 8. tmux + project aliases ===
-hd "Step 8: tmux and project aliases"
+# === 7. tmux + project aliases ===
+hd "Step 7: tmux and project aliases"
 say ""
 say "${BOLD}Setting up project aliases.${NC} For every folder under"
 say "~/claudeProjects, the generator creates eight short shell aliases"
@@ -785,9 +743,9 @@ say "this script for how to load them in your CURRENT Terminal."
 
 press_enter "Press enter to continue, sir; next is Tailscale, the private network for SSH between your devices"
 
-# === 9. Tailscale (required for agent building) ===
+# === 8. Tailscale (required for agent building) ===
 INSTALLED_TAILSCALE="no"
-hd "Step 9: Tailscale"
+hd "Step 8: Tailscale"
 say ""
 say "${BOLD}What is Tailscale?${NC} A private, encrypted virtual network"
 say "that lets your devices talk to each other as if they were all on the"
@@ -818,7 +776,7 @@ if confirm "Shall I install Tailscale, sir? (required for agent building)"; then
   ok "Tailscale install complete. Now we walk through three setup steps."
   say ""
 
-  say "${BOLD}9a. Create your Tailscale account and sign in on this Mac.${NC}"
+  say "${BOLD}8a. Create your Tailscale account and sign in on this Mac.${NC}"
   say ""
   say "Open Tailscale via Spotlight (Cmd+Space, type 'Tailscale', enter)"
   say "or by clicking the Tailscale icon that should now appear in your"
@@ -839,7 +797,7 @@ if confirm "Shall I install Tailscale, sir? (required for agent building)"; then
   press_enter "Press enter when this Mac shows 'Connected' in Tailscale, sir"
 
   say ""
-  say "${BOLD}9b. Invite Will so the EH team can SSH in for support.${NC}"
+  say "${BOLD}8b. Invite Will so the EH team can SSH in for support.${NC}"
   say ""
   say "Stay signed in to the agent's Google account in your browser, and"
   say "open this URL:"
@@ -857,7 +815,7 @@ if confirm "Shall I install Tailscale, sir? (required for agent building)"; then
   press_enter "Press enter when the invite has been sent, sir"
 
   say ""
-  say "${BOLD}9c. Set up your own devices to reach this Mac.${NC}"
+  say "${BOLD}8c. Set up your own devices to reach this Mac.${NC}"
   say ""
   say "On your personal computer (and phone, laptop, etc.), you will"
   say "install Tailscale, but ${BOLD}DO NOT sign in with the agent's Google"
@@ -905,9 +863,9 @@ else
   warn "Skipping Tailscale. Install later: brew install --cask tailscale"
 fi
 
-# === 10. Claude Code (required for agent building, with PATH verification) ===
+# === 9. Claude Code (required for agent building, with PATH verification) ===
 INSTALLED_CLAUDE_CODE="no"
-hd "Step 10: Claude Code"
+hd "Step 9: Claude Code"
 if confirm "Shall I install Claude Code, sir? (required for agent building)"; then
   if ! command -v node >/dev/null 2>&1; then
     say "Node not found; installing via Homebrew."
@@ -939,8 +897,8 @@ fi
 
 press_enter "Press enter to continue, sir; next is OpenClaw"
 
-# === 11. OpenClaw (required for agent building, install not yet scripted) ===
-hd "Step 11: OpenClaw"
+# === 10. OpenClaw (required for agent building, install not yet scripted) ===
+hd "Step 10: OpenClaw"
 if confirm "Shall I install OpenClaw, sir? (required for agent building)"; then
   warn "OpenClaw install is not yet scripted in this bootstrap."
   warn "Email $CONTACT_EMAIL for the install command, then run it after this script finishes."
@@ -950,8 +908,8 @@ fi
 
 press_enter "Press enter to continue, sir; next is the PATH verification across every tool we installed"
 
-# === 12. Final PATH verification ===
-hd "Step 12: PATH verification"
+# === 11. Final PATH verification ===
+hd "Step 11: PATH verification"
 say "Confirming each installed tool is on PATH. If anything is missing,"
 say "it has been added to ~/.zprofile and exported for the current shell;"
 say "open a fresh Terminal window for the change to apply globally."
@@ -973,8 +931,8 @@ fi
 
 press_enter "Press enter to continue, sir; next are the final headless test instructions"
 
-# === 13. Headless acceptance test (instructions only; user runs after exit) ===
-hd "Step 13: Headless test (do this after this script ends)"
+# === 12. Headless acceptance test (instructions only; user runs after exit) ===
+hd "Step 12: Headless test (do this after this script ends)"
 say ""
 say "Final test: confirm this Mac works fully without keyboard, mouse, or"
 say "monitor. That is the actual usage pattern; the Mac will sit in a"
