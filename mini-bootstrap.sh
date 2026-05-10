@@ -884,6 +884,13 @@ if confirm "Shall I install Claude Code, sir? (required for agent building)"; th
     fi
   else
     say "Installing Claude Code globally via npm."
+    say ""
+    say "${BOLD}A note before npm runs, sir:${NC} you may see lines starting"
+    say "with 'npm warn deprecated' about individual packages. Those are"
+    say "simply package authors letting the world know they've published"
+    say "a newer version. They are informational. The install still works."
+    say "Pay them no mind."
+    say ""
     sub_begin "npm install -g claude-code"
     npm install -g @anthropic-ai/claude-code
     sub_end "npm install -g claude-code"
@@ -925,6 +932,11 @@ if confirm "Shall I install OpenClaw, sir? (required for agent building)"; then
       fi
     else
       say "Installing OpenClaw globally via npm..."
+      say ""
+      say "${BOLD}As before, sir:${NC} 'npm warn deprecated' lines that scroll"
+      say "past are package authors flagging that newer versions exist."
+      say "Informational only. Nothing is broken; the install completes."
+      say ""
       sub_begin "npm install -g openclaw@latest"
       if npm install -g openclaw@latest; then
         sub_end "npm install -g openclaw@latest"
@@ -938,24 +950,30 @@ if confirm "Shall I install OpenClaw, sir? (required for agent building)"; then
       fi
     fi
 
-    # Verify on PATH and onboard if it landed
+    # Verify on PATH; do NOT auto-run onboard (it can trap the user in
+    # a terminal UI demanding LLM credentials).
     hash -r 2>/dev/null || true
     if command -v openclaw >/dev/null 2>&1; then
       ok "openclaw on PATH at: $(command -v openclaw)"
       INSTALLED_OPENCLAW="yes"
 
       say ""
-      say "${BOLD}Running 'openclaw onboard --install-daemon'${NC} to register"
-      say "the background service. This may ask for permissions and may"
-      say "open a browser tab for first-time configuration."
+      say "${BOLD}OpenClaw is installed, sir.${NC} The next step is onboarding,"
+      say "which I shall hand off to you rather than running automatically:"
+      say "the wizard expects an LLM API key and may drop you into a"
+      say "terminal UI if it cannot authenticate. Better you run it when"
+      say "your credentials are ready and you can read each prompt at your"
+      say "own pace."
       say ""
-      sub_begin "openclaw onboard --install-daemon"
-      openclaw onboard --install-daemon </dev/tty || warn "openclaw onboard exited non-zero; review the messages above"
-      sub_end "openclaw onboard --install-daemon"
-      ok "Onboarding finished."
-
+      say "${BOLD}When you are ready, run:${NC}"
       say ""
-      say "${BOLD}Quick reference once we're done:${NC}"
+      say "  openclaw onboard --install-daemon"
+      say ""
+      say "${BOLD}A note for the wizard:${NC} when it asks 'How do you want"
+      say "to hatch your bot?', the browser option is friendlier than the"
+      say "terminal option for a first-time run."
+      say ""
+      say "${BOLD}Other useful commands once onboarding is done:${NC}"
       say "  openclaw status              health of the gateway"
       say "  openclaw dashboard           open the browser dashboard"
       say "  openclaw --help              full CLI reference"
