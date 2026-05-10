@@ -742,27 +742,45 @@ _cc_tmux() {
 }
 FUNC
 
+# Helper: shorten a folder name to its initials (camelCase aware).
+# claudeDoctor   -> cd
+# openClawDoctor -> ocd
+# claude-doctor  -> cd
+# thedoc         -> t
+shortname() {
+    echo "$1" \
+      | sed -E 's/([A-Z])/-\1/g; s/^-//' \
+      | sed 's/\([a-zA-Z0-9]\)[a-zA-Z0-9]*/\1/g; s/-//g' \
+      | tr '[:upper:]' '[:lower:]'
+}
+
+# Generate aliases for each project folder
 for dir in "$PROJECTS_DIR"/*/; do
     [ -d "$dir" ] || continue
     folder_name="$(basename "$dir")"
     [[ "$folder_name" == .* ]] && continue
     [[ "$folder_name" == _* ]] && continue
-    short="$(echo "$folder_name" | sed 's/\([a-zA-Z0-9]\)[a-zA-Z0-9]*/\1/g; s/-//g')"
+    short="$(shortname "$folder_name")"
     work_dir="${dir%/}"
 
-    # Direct aliases (no tmux)
+    # cd- aliases: just navigate into the folder, no claude invocation
+    echo "alias cd-${folder_name}='cd \"${work_dir}\"'" >> "$ALIAS_FILE"
+
+    # Direct aliases (run claude in the current terminal, no tmux)
     echo "alias cc-${folder_name}='cd \"${work_dir}\" && claude --continue'" >> "$ALIAS_FILE"
     echo "alias cn-${folder_name}='cd \"${work_dir}\" && claude'" >> "$ALIAS_FILE"
     echo "alias dcc-${folder_name}='cd \"${work_dir}\" && claude --dangerously-skip-permissions --continue'" >> "$ALIAS_FILE"
     echo "alias dcn-${folder_name}='cd \"${work_dir}\" && claude --dangerously-skip-permissions'" >> "$ALIAS_FILE"
 
-    # tmux aliases (t-prefix)
+    # tmux aliases (t-prefix; run claude inside the 'claude' tmux session)
     echo "alias tcc-${folder_name}='_cc_tmux \"${short}\" \"${work_dir}\" claude --continue'" >> "$ALIAS_FILE"
     echo "alias tcn-${folder_name}='_cc_tmux \"${short}\" \"${work_dir}\" claude'" >> "$ALIAS_FILE"
     echo "alias tdcc-${folder_name}='_cc_tmux \"${short}\" \"${work_dir}\" claude --dangerously-skip-permissions --continue'" >> "$ALIAS_FILE"
     echo "alias tdcn-${folder_name}='_cc_tmux \"${short}\" \"${work_dir}\" claude --dangerously-skip-permissions'" >> "$ALIAS_FILE"
 
-    if [ "$short" != "$folder_name" ]; then
+    # Same set under the short alias if it differs from the folder name
+    if [ "$short" != "$folder_name" ] && [ -n "$short" ]; then
+        echo "alias cd-${short}='cd \"${work_dir}\"'" >> "$ALIAS_FILE"
         echo "alias cc-${short}='cd \"${work_dir}\" && claude --continue'" >> "$ALIAS_FILE"
         echo "alias cn-${short}='cd \"${work_dir}\" && claude'" >> "$ALIAS_FILE"
         echo "alias dcc-${short}='cd \"${work_dir}\" && claude --dangerously-skip-permissions --continue'" >> "$ALIAS_FILE"
@@ -774,16 +792,17 @@ for dir in "$PROJECTS_DIR"/*/; do
     fi
 done
 
-# Reminder shown at shell startup
+# Define a cc_help_print function (runnable as 'cc-help') that prints the
+# full alias list on demand. NOT called at shell startup, so users aren't
+# bombarded every time they open Terminal.
 {
     echo ""
-    echo "function _cc_project_reminder() {"
+    echo "cc_help_print() {"
     echo "    echo ''"
-    echo "    echo '  Claude Code project shortcuts:'"
-    echo "    echo '    cc-* / cn-*      direct (no tmux)         continue / new'"
-    echo "    echo '    dcc-* / dcn-*    direct + skip-perms'"
-    echo "    echo '    tcc-* / tcn-*    in tmux session          continue / new'"
-    echo "    echo '    tdcc-* / tdcn-*  in tmux + skip-perms'"
+    echo "    echo '  Claude Code project shortcuts'"
+    echo "    echo '  ============================='"
+    echo "    echo ''"
+    echo "    echo '  Direct (run Claude Code in the current terminal):'"
     echo "    echo ''"
 } >> "$ALIAS_FILE"
 
@@ -792,18 +811,67 @@ for dir in "$PROJECTS_DIR"/*/; do
     folder_name="$(basename "$dir")"
     [[ "$folder_name" == .* ]] && continue
     [[ "$folder_name" == _* ]] && continue
-    short="$(echo "$folder_name" | sed 's/\([a-zA-Z0-9]\)[a-zA-Z0-9]*/\1/g; s/-//g')"
-    if [ "$short" != "$folder_name" ]; then
-        echo "    echo '    *${short} or *${folder_name}'" >> "$ALIAS_FILE"
-    else
-        echo "    echo '    *${folder_name}'" >> "$ALIAS_FILE"
+    short="$(shortname "$folder_name")"
+    echo "    echo '    cc-${folder_name}    cn-${folder_name}    dcc-${folder_name}    dcn-${folder_name}'" >> "$ALIAS_FILE"
+    if [ "$short" != "$folder_name" ] && [ -n "$short" ]; then
+        echo "    echo '    cc-${short}    cn-${short}    dcc-${short}    dcn-${short}'" >> "$ALIAS_FILE"
     fi
 done
 
 {
     echo "    echo ''"
+    echo "    echo '  Inside tmux (preferred when SSH-ing in from a phone, since the'"
+    echo "    echo '  session survives if your connection drops):'"
+    echo "    echo ''"
+} >> "$ALIAS_FILE"
+
+for dir in "$PROJECTS_DIR"/*/; do
+    [ -d "$dir" ] || continue
+    folder_name="$(basename "$dir")"
+    [[ "$folder_name" == .* ]] && continue
+    [[ "$folder_name" == _* ]] && continue
+    short="$(shortname "$folder_name")"
+    echo "    echo '    tcc-${folder_name}    tcn-${folder_name}    tdcc-${folder_name}    tdcn-${folder_name}'" >> "$ALIAS_FILE"
+    if [ "$short" != "$folder_name" ] && [ -n "$short" ]; then
+        echo "    echo '    tcc-${short}    tcn-${short}    tdcc-${short}    tdcn-${short}'" >> "$ALIAS_FILE"
+    fi
+done
+
+{
+    echo "    echo ''"
+    echo "    echo '  Quick navigation (just cd into the folder, no Claude Code):'"
+    echo "    echo ''"
+} >> "$ALIAS_FILE"
+
+for dir in "$PROJECTS_DIR"/*/; do
+    [ -d "$dir" ] || continue
+    folder_name="$(basename "$dir")"
+    [[ "$folder_name" == .* ]] && continue
+    [[ "$folder_name" == _* ]] && continue
+    short="$(shortname "$folder_name")"
+    if [ "$short" != "$folder_name" ] && [ -n "$short" ]; then
+        echo "    echo '    cd-${folder_name}    cd-${short}'" >> "$ALIAS_FILE"
+    else
+        echo "    echo '    cd-${folder_name}'" >> "$ALIAS_FILE"
+    fi
+done
+
+{
+    echo "    echo ''"
+    echo "    echo '  Suffix key:'"
+    echo "    echo '    cc- / tcc-  = continue last conversation'"
+    echo "    echo '    cn- / tcn-  = start a new conversation'"
+    echo "    echo '    dcc- dcn- tdcc- tdcn-  = same, with --dangerously-skip-permissions'"
+    echo "    echo '    cd-         = just change into the folder, no Claude Code'"
+    echo "    echo '    t-prefix    = run inside the claude tmux session'"
+    echo "    echo ''"
+    echo "    echo '  After adding a new project folder:  cc-refresh'"
+    echo "    echo '  Show this cheat sheet again:        cc-help'"
+    echo "    echo ''"
     echo "}"
-    echo "_cc_project_reminder"
+    echo ""
+    echo "alias cc-help='cc_help_print'"
+    echo "alias cc-refresh='generate-cc-aliases && source ~/.zshrc && echo \"aliases refreshed\"'"
 } >> "$ALIAS_FILE"
 
 echo "# Generated $(date -Iseconds)" >> "$ALIAS_FILE"
@@ -831,12 +899,62 @@ ok "Aliases written to $ALIAS_FILE"
 
 if ! grep -qF ".cc-project-aliases" "$HOME/.zshrc" 2>/dev/null; then
   {
-    printf '\n# Project aliases (regenerate with: generate-cc-aliases)\n'
+    printf '\n# Project aliases (regenerate with: generate-cc-aliases or cc-refresh)\n'
     printf '[ -f "%s" ] && source "%s"\n' "$ALIAS_FILE" "$ALIAS_FILE"
   } >> "$HOME/.zshrc"
   ok "Added source line to ~/.zshrc"
 else
   ok "~/.zshrc already sources $ALIAS_FILE (skipping)"
+fi
+
+# Install a LaunchAgent so the generator re-runs every morning, picking
+# up any new project folders the user has added since the day before.
+# Without this, the user has to remember 'cc-refresh'.
+say ""
+say "${BOLD}Setting up a daily auto-refresh${NC} via launchd. The generator"
+say "will re-run every morning at 6 AM, so any new project folders you"
+say "added the day before get aliases automatically the next day."
+say ""
+
+LAUNCH_PLIST="$HOME/Library/LaunchAgents/com.equityhammer.generate-cc-aliases.plist"
+mkdir -p "$HOME/Library/LaunchAgents"
+cat > "$LAUNCH_PLIST" << PLIST_EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.equityhammer.generate-cc-aliases</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>${ALIAS_GEN_DST}</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>6</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>StandardOutPath</key>
+    <string>${HOME}/.local/bin/generate-cc-aliases.log</string>
+    <key>StandardErrorPath</key>
+    <string>${HOME}/.local/bin/generate-cc-aliases.log</string>
+</dict>
+</plist>
+PLIST_EOF
+ok "LaunchAgent written: $LAUNCH_PLIST"
+
+# Reload the agent. bootout first in case it was already loaded; ignore
+# errors there since it might not exist yet.
+launchctl bootout "gui/$(id -u)" "$LAUNCH_PLIST" 2>/dev/null || true
+if launchctl bootstrap "gui/$(id -u)" "$LAUNCH_PLIST" 2>/dev/null; then
+  ok "LaunchAgent loaded. Aliases will regenerate daily at 6:00 AM."
+else
+  warn "Could not load the LaunchAgent automatically. Reload it manually:"
+  warn "  launchctl bootstrap gui/\$(id -u) $LAUNCH_PLIST"
 fi
 
 say ""
@@ -887,9 +1005,11 @@ else
 fi
 
 say ""
-say "${BOLD}When you create a new project folder under ~/claudeProjects,${NC}"
-say "regenerate aliases:"
-say "  generate-cc-aliases  &&  source ~/.zshrc"
+say "${BOLD}When you create a new project folder under ~/claudeProjects:${NC}"
+say "  type ${BOLD}cc-refresh${NC} to regenerate aliases right now"
+say "  (or wait until tomorrow morning; the LaunchAgent does it daily)"
+say ""
+say "${BOLD}To see the alias cheat sheet anytime:${NC} type ${BOLD}cc-help${NC}"
 say ""
 say "${BOLD}Aliases load in NEW Terminal windows.${NC} See the very end of"
 say "this script for how to load them in your CURRENT Terminal."
@@ -1188,31 +1308,48 @@ fi
 
 press_enter "Press enter to continue, sir; next are the final headless test instructions"
 
-# === 12. Headless acceptance test (instructions only; user runs after exit) ===
-hd "Step 12: Headless test (do this after this script ends)"
+# === 12. Headless acceptance test ===
+hd "Step 12: Headless test"
 say ""
-say "Final test: confirm this Mac works fully without keyboard, mouse, or"
-say "monitor. That is the actual usage pattern; the Mac will sit in a"
-say "closet (or wherever) and you will remote in from your work computer."
+say "${BOLD}One last thing, sir.${NC} We need to confirm this Mac works with"
+say "no monitor, no keyboard, and no mouse attached. That is its actual"
+say "job from here on: sit somewhere quiet while you control it from your"
+say "work computer."
 say ""
-say "Steps to follow once this script finishes:"
+say "${BOLD}Walk through this with me:${NC}"
 say ""
-say "  1. Save any open work in this Mac's GUI."
-say "  2. Apple menu (top left) > 'Log Out [your name]...' Confirm."
-say "     The Mac returns to the login screen."
-say "  3. Unplug the monitor, keyboard, and mouse from the Mac."
-say "  4. Wait 30 seconds."
-say "  5. From your work computer, open Chrome, switch to the agent's"
-say "     Google profile, and visit:"
+say "  1. Close any Chrome Remote Desktop tabs or windows currently open"
+say "     ON THIS Mac (we want a clean state for the test)."
+say "  2. Pop over to your work computer (laptop, desktop, whatever you"
+say "     normally use)."
+say "  3. Unplug the monitor, keyboard, and mouse from this Mac. (You"
+say "     will be momentarily stranded; that is the point.)"
+say "  4. Back at your work computer, open Chrome and switch to the"
+say "     agent's Google profile - the one you set up in step 3."
+say "  5. Visit:"
 say "       $REMOTE_DESKTOP_URL"
-say "  6. Click this Mac in the list. Enter the 6-digit PIN."
-say "  7. You will see the login screen. Sign in with the Mac password."
-say "  8. You should now have full control of this Mac, headless,"
-say "     from across the room (or across the internet)."
+say "  6. Click this Mac in the device list, enter the 6-digit PIN, and"
+say "     sign in with your Mac password."
+say "  7. You should now see this Mac's screen on your work computer,"
+say "     including this very Terminal window, with this prompt waiting"
+say "     for you."
 say ""
-say "If that works, the Mac Mini setup is officially complete."
-say "If it does not, plug the peripherals back in and message Jarvis"
-say "at https://equityhammer.com/Jarvis"
+say "${BOLD}Once you are reconnected via Chrome Remote Desktop and can see"
+say "this Terminal,${NC} click into it and press enter below. That confirms"
+say "the headless connection works. After that, this Mac never needs"
+say "keyboard, mouse, or monitor attached again."
+say ""
+say "${BOLD}If something does not work,${NC} plug the peripherals back in"
+say "and message Jarvis at https://equityhammer.com/Jarvis"
+say ""
+
+press_enter "Press enter (from inside Chrome Remote Desktop) once the headless connection works"
+
+ok "Headless test confirmed."
+say ""
+say "You are free, sir, to put this Mac wherever it lives long term."
+say "Keyboard, mouse, and monitor may all stay disconnected. A pleasure,"
+say "as always."
 say ""
 
 # === Done ===
@@ -1243,14 +1380,26 @@ if [[ "$INSTALLED_OPENCLAW" == "yes" ]]; then
 fi
 
 # Big visible final step: how to load aliases NOW without opening a new Terminal.
+# Also copy the magic line to the clipboard so the user just pastes it.
 printf "\n${HAMMER}${BOLD}═══════════════════════════════════════════════════════════════${NC}\n" >&2
 printf "${ON_HAMMER}  LOAD ALIASES NOW  ${NC}  ${HAMMER}${BOLD}in this same Terminal${NC}\n" >&2
 printf "${HAMMER}${BOLD}═══════════════════════════════════════════════════════════════${NC}\n" >&2
 say ""
-say "After this script ends, copy and paste this single line to load the"
-say "aliases right now (no need to open a new Terminal):"
-say ""
-printf "    ${BOLD}source ~/.zshrc${NC}\n" >&2
+if command -v pbcopy >/dev/null 2>&1; then
+  printf 'source ~/.zshrc' | pbcopy
+  say "I have copied the command you need into your clipboard, sir."
+  say ""
+  say "All you need to do now: press ${BOLD}Cmd+V${NC} to paste, then hit"
+  say "${BOLD}Enter${NC}. Your new aliases will be live in this Terminal,"
+  say "no need to open a fresh window."
+  say ""
+  printf "    ${BOLD}source ~/.zshrc${NC}    ${DIM}(already in your clipboard)${NC}\n" >&2
+else
+  say "After this script ends, copy and paste this single line to load the"
+  say "aliases right now (no need to open a new Terminal):"
+  say ""
+  printf "    ${BOLD}source ~/.zshrc${NC}\n" >&2
+fi
 say ""
 say "Or just open a fresh Terminal window, aliases load there automatically."
 say ""
