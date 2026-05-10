@@ -13,6 +13,7 @@
 #   8. Tailscale (optional, asks)
 #   9. Claude Code (optional, asks; verifies it lands on PATH)
 #  10. OpenClaw (optional, asks; install steps not yet scripted)
+#  11. PATH verification across every tool installed
 #
 # Usage on a fresh Mac Terminal:
 #   bash <(curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/mini-bootstrap.sh)
@@ -27,31 +28,56 @@ THEDOC_REPO_URL="https://github.com/iamfoehammer/thedoc.git"
 CLAUDE_PROJECTS_DIR="$HOME/claudeProjects"
 CONTACT_EMAIL="will@equityhammer.com"
 REMOTE_DESKTOP_URL="https://remotedesktop.google.com/access"
+TAILSCALE_ADMIN_URL="https://login.tailscale.com/admin/users"
 
 # === colors and helpers ===
+# Every line of OUR script output starts with " ▶ EH " in bold orange so the
+# user can instantly tell our messages apart from brew/npm/git output.
 if [[ -t 2 ]]; then
-  BOLD=$'\033[1m'; BLUE=$'\033[0;34m'; GREEN=$'\033[0;32m'
-  YELLOW=$'\033[1;33m'; RED=$'\033[0;31m'; NC=$'\033[0m'
+  BOLD=$'\033[1m'
+  DIM=$'\033[2m'
+  GREEN=$'\033[1;32m'
+  YELLOW=$'\033[1;33m'
+  RED=$'\033[1;31m'
+  BLUE=$'\033[1;34m'
+  HAMMER=$'\033[1;38;5;208m'   # bright orange, close to the EH brand
+  ON_HAMMER=$'\033[48;5;208m\033[1;30m'  # orange background, black bold text
+  NC=$'\033[0m'
 else
-  BOLD=""; BLUE=""; GREEN=""; YELLOW=""; RED=""; NC=""
+  BOLD=""; DIM=""; GREEN=""; YELLOW=""; RED=""; BLUE=""; HAMMER=""; ON_HAMMER=""; NC=""
 fi
 
-say()  { printf "%s\n" "$1" >&2; }
-hd()   { printf "\n${BOLD}${BLUE}== %s ==${NC}\n" "$1" >&2; }
-ok()   { printf "${GREEN}OK${NC}    %s\n" "$1" >&2; }
-warn() { printf "${YELLOW}NOTE${NC}  %s\n" "$1" >&2; }
-err()  { printf "${RED}ERR${NC}   %s\n" "$1" >&2; }
+PFX="${HAMMER}▶ EH${NC}"
+
+say()  { printf "%s  %s\n" "$PFX" "$1" >&2; }
+ok()   { printf "%s  ${GREEN}✓${NC}  %s\n" "$PFX" "$1" >&2; }
+warn() { printf "%s  ${YELLOW}!${NC}  %s\n" "$PFX" "$1" >&2; }
+err()  { printf "%s  ${RED}✗${NC}  %s\n" "$PFX" "$1" >&2; }
+
+hd() {
+  # Big banner header so step transitions are impossible to miss.
+  local msg="$1"
+  printf "\n" >&2
+  printf "${HAMMER}${BOLD}═══════════════════════════════════════════════════════════════${NC}\n" >&2
+  printf "${ON_HAMMER}  EH BOOTSTRAP  ${NC}  ${HAMMER}${BOLD}%s${NC}\n" "$msg" >&2
+  printf "${HAMMER}${BOLD}═══════════════════════════════════════════════════════════════${NC}\n" >&2
+}
+
+# Mark the start and end of subprocess (brew, npm, git) output so the user
+# can tell what is OUR script and what is the underlying installer.
+sub_begin() { printf "${DIM}─── %s output below ───${NC}\n" "$1" >&2; }
+sub_end()   { printf "${DIM}─── %s output above ───${NC}\n" "$1" >&2; }
 
 press_enter() {
   local prompt="${1:-Press enter to continue}"
-  printf "${YELLOW}%s${NC}: " "$prompt" >&2
+  printf "%s  ${YELLOW}? %s${NC}: " "$PFX" "$prompt" >&2
   IFS= read -r _ </dev/tty || true
 }
 
 confirm() {
   local q="$1" ans
   while true; do
-    printf "${YELLOW}? %s [Y/n]${NC} " "$q" >&2
+    printf "%s  ${YELLOW}? %s [Y/n]${NC} " "$PFX" "$q" >&2
     IFS= read -r ans </dev/tty || ans=""
     case "${ans:-y}" in
       [Yy]*|"") return 0 ;;
@@ -63,12 +89,80 @@ confirm() {
 ask() {
   local q="$1" default="${2:-}" ans
   if [[ -n "$default" ]]; then
-    printf "${YELLOW}? %s [%s]:${NC} " "$q" "$default" >&2
+    printf "%s  ${YELLOW}? %s [%s]:${NC} " "$PFX" "$q" "$default" >&2
   else
-    printf "${YELLOW}? %s:${NC} " "$q" >&2
+    printf "%s  ${YELLOW}? %s:${NC} " "$PFX" "$q" >&2
   fi
   IFS= read -r ans </dev/tty || ans=""
   printf "%s" "${ans:-$default}"
+}
+
+# verify_path checks whether <cmd> resolves on PATH.
+# If not, tries to find it via known fallback locations and updates ~/.zprofile.
+# Returns 0 if found (after fixup if needed), 1 if still missing.
+verify_path() {
+  local cmd="$1"
+  hash -r 2>/dev/null || true
+  if command -v "$cmd" >/dev/null 2>&1; then
+    ok "$cmd resolves to $(command -v "$cmd")"
+    return 0
+  fi
+
+  # Try common locations per tool.
+  local candidates=()
+  case "$cmd" in
+    brew)
+      candidates=(/opt/homebrew/bin/brew /usr/local/bin/brew)
+      ;;
+    git|node|npm)
+      # Should be on PATH via Homebrew or system; check brew prefix.
+      if command -v brew >/dev/null 2>&1; then
+        candidates+=("$(brew --prefix)/bin/$cmd")
+      fi
+      candidates+=("/usr/bin/$cmd" "/usr/local/bin/$cmd" "/opt/homebrew/bin/$cmd")
+      ;;
+    claude)
+      if command -v npm >/dev/null 2>&1; then
+        local prefix
+        prefix="$(npm config get prefix 2>/dev/null || echo "")"
+        [[ -n "$prefix" ]] && candidates+=("$prefix/bin/claude")
+      fi
+      candidates+=("/opt/homebrew/bin/claude" "/usr/local/bin/claude")
+      ;;
+    *)
+      candidates=("/opt/homebrew/bin/$cmd" "/usr/local/bin/$cmd" "/usr/bin/$cmd")
+      ;;
+  esac
+
+  local found=""
+  for c in "${candidates[@]}"; do
+    if [[ -x "$c" ]]; then found="$c"; break; fi
+  done
+
+  if [[ -z "$found" ]]; then
+    err "$cmd is NOT on PATH and I cannot find it in any known location."
+    return 1
+  fi
+
+  warn "$cmd found at $found but not on PATH. Adding to ~/.zprofile."
+  local dir
+  dir="$(dirname "$found")"
+  if ! grep -qF "$dir" "$HOME/.zprofile" 2>/dev/null; then
+    {
+      printf '\n# %s PATH (added by mini-bootstrap.sh)\n' "$cmd"
+      printf 'export PATH="%s:$PATH"\n' "$dir"
+    } >> "$HOME/.zprofile"
+  fi
+  export PATH="$dir:$PATH"
+  hash -r 2>/dev/null || true
+  if command -v "$cmd" >/dev/null 2>&1; then
+    ok "$cmd now resolves to $(command -v "$cmd")"
+    warn "Open a fresh Terminal window so the PATH change applies globally."
+    return 0
+  else
+    err "Still cannot resolve $cmd after PATH update. Inspect manually."
+    return 1
+  fi
 }
 
 trap 'err "Script aborted on line $LINENO"; exit 1' ERR
@@ -77,10 +171,15 @@ trap 'err "Script aborted on line $LINENO"; exit 1' ERR
 hd "Equity Hammer Mac Mini bootstrap"
 say "Idempotent. Re-running it skips anything already done."
 say ""
+say "All script output is prefixed with ${HAMMER}▶ EH${NC}. Anything else"
+say "you see (Homebrew progress, npm output, git messages) is from the"
+say "underlying installers, not from this script. The dimmed lines"
+say "${DIM}─── X output below/above ───${NC} bracket those external messages."
+say ""
 say "What you will be asked for during the run:"
 say "  - Your Mac password (Homebrew install needs sudo)."
 say "  - One pause to open Chrome, sign in to the agent's Google account,"
-say "    and set up Chrome Remote Desktop so this box can be supported remotely."
+say "    and set up Chrome Remote Desktop."
 say "  - Your name and email (for git commits)."
 say "  - Yes/no on Tailscale, Claude Code, OpenClaw."
 say ""
@@ -99,9 +198,18 @@ if command -v brew >/dev/null 2>&1; then
 else
   say "Installing Homebrew. You will be asked for your Mac password."
   say "If Xcode Command Line Tools are missing, the Homebrew installer will"
-  say "trigger a separate GUI installer for them; click Install in that dialog"
-  say "and wait for it to finish before this step continues."
+  say "trigger a separate GUI installer for them; click Install in that"
+  say "dialog and wait for it to finish before this step continues."
+  say ""
+  say "Homebrew will print a 'Next steps: add Homebrew to your PATH' notice"
+  say "at the end. ${BOLD}You do not need to run those commands yourself.${NC}"
+  say "This script will add brew to your PATH automatically right after."
+  say ""
+  sub_begin "Homebrew installer"
   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" </dev/tty
+  sub_end "Homebrew installer"
+
+  # Resolve where brew landed and persist on PATH for future shells.
   if   [[ -x /opt/homebrew/bin/brew ]]; then BREW_BIN=/opt/homebrew/bin/brew
   elif [[ -x /usr/local/bin/brew    ]]; then BREW_BIN=/usr/local/bin/brew
   else
@@ -112,15 +220,18 @@ else
   if ! grep -q 'brew shellenv' "$HOME/.zprofile" 2>/dev/null; then
     printf '\n# Homebrew\neval "$(%s shellenv)"\n' "$BREW_BIN" >> "$HOME/.zprofile"
   fi
-  ok "Homebrew installed at $BREW_BIN"
+  ok "Homebrew installed at $BREW_BIN and added to ~/.zprofile."
 fi
+verify_path brew
 
 # === 2. Chrome ===
 hd "Step 2: Google Chrome"
 if [[ -d "/Applications/Google Chrome.app" ]]; then
   ok "Google Chrome already installed."
 else
+  sub_begin "brew install google-chrome"
   brew install --cask google-chrome
+  sub_end "brew install google-chrome"
   ok "Installed Google Chrome."
 fi
 
@@ -161,6 +272,7 @@ else
   git config --global pull.rebase false
   ok "Configured."
 fi
+verify_path git
 
 # === 5. claudeProjects folder layout ===
 hd "Step 5: ~/claudeProjects layout"
@@ -175,9 +287,12 @@ if [[ -d "$CLAUDE_PROJECTS_DIR/thedoc/.git" ]]; then
   ok "Already cloned at $CLAUDE_PROJECTS_DIR/thedoc"
 else
   say "Cloning $THEDOC_REPO_URL"
+  sub_begin "git clone thedoc"
   if git clone "$THEDOC_REPO_URL" "$CLAUDE_PROJECTS_DIR/thedoc"; then
+    sub_end "git clone thedoc"
     ok "Cloned into $CLAUDE_PROJECTS_DIR/thedoc"
   else
+    sub_end "git clone thedoc"
     warn "Clone failed. If thedoc is a private repo, email $CONTACT_EMAIL for access"
     warn "and re-run this script after you have access."
   fi
@@ -207,70 +322,60 @@ else
 fi
 
 # === 8. Tailscale (optional) ===
+INSTALLED_TAILSCALE="no"
 hd "Step 8: Tailscale"
 if confirm "Install Tailscale now?"; then
   if [[ -d "/Applications/Tailscale.app" ]]; then
     ok "Tailscale.app already in /Applications"
   else
+    sub_begin "brew install tailscale"
     brew install --cask tailscale
+    sub_end "brew install tailscale"
     ok "Installed Tailscale"
   fi
-  warn "Open Tailscale.app. Three things to do:"
-  warn "  1. Create your OWN Tailscale account (free tier is fine). Do not"
-  warn "     join someone else's tailnet."
-  warn "  2. Sign in on this Mac with that new account."
-  warn "  3. From https://login.tailscale.com/admin/users, invite"
-  warn "     will@equityhammer.com so the team can SSH in for support."
-  warn "  4. On your other devices (laptop, work machine, etc.) that need"
-  warn "     to reach this Mac, sign in to Tailscale with the SAME account."
+  INSTALLED_TAILSCALE="yes"
+  say ""
+  say "Open Tailscale.app. Four things to do:"
+  say "  1. Create your OWN Tailscale account (free tier is fine). Do not"
+  say "     join someone else's tailnet."
+  say "  2. Sign in on this Mac with that new account."
+  say "  3. From $TAILSCALE_ADMIN_URL,"
+  say "     invite $CONTACT_EMAIL so the team can SSH in for support."
+  say "  4. On your other devices (laptop, work machine, etc.) that need"
+  say "     to reach this Mac, sign in to Tailscale with the SAME account."
+  say ""
   press_enter "Press enter once this Mac is connected to your tailnet"
 else
   warn "Skipping Tailscale. Install later: brew install --cask tailscale"
 fi
 
 # === 9. Claude Code (optional, with PATH verification) ===
+INSTALLED_CLAUDE_CODE="no"
 hd "Step 9: Claude Code"
 if confirm "Install Claude Code now?"; then
   if ! command -v node >/dev/null 2>&1; then
     say "Node not found; installing via Homebrew."
+    sub_begin "brew install node"
     brew install node
+    sub_end "brew install node"
   fi
   ok "Node $(node --version) at $(command -v node)"
 
   if command -v claude >/dev/null 2>&1; then
     ok "Claude Code already installed: $(claude --version 2>&1 | head -1)"
     if confirm "Update to latest?"; then
+      sub_begin "npm install -g claude-code"
       npm install -g @anthropic-ai/claude-code
+      sub_end "npm install -g claude-code"
     fi
   else
     say "Installing Claude Code globally via npm."
+    sub_begin "npm install -g claude-code"
     npm install -g @anthropic-ai/claude-code
+    sub_end "npm install -g claude-code"
   fi
-
-  # Refresh shell command cache and verify PATH
-  hash -r 2>/dev/null || true
-  if command -v claude >/dev/null 2>&1; then
-    ok "claude on PATH at: $(command -v claude)"
-  else
-    NPM_PREFIX="$(npm config get prefix 2>/dev/null || echo '')"
-    if [[ -n "$NPM_PREFIX" && -x "$NPM_PREFIX/bin/claude" ]]; then
-      warn "claude installed at $NPM_PREFIX/bin/claude but not on PATH yet."
-      warn "Adding $NPM_PREFIX/bin to PATH in ~/.zprofile so it sticks."
-      if ! grep -qF "$NPM_PREFIX/bin" "$HOME/.zprofile" 2>/dev/null; then
-        printf '\n# npm global bin\nexport PATH="%s/bin:$PATH"\n' "$NPM_PREFIX" >> "$HOME/.zprofile"
-      fi
-      export PATH="$NPM_PREFIX/bin:$PATH"
-      if command -v claude >/dev/null 2>&1; then
-        ok "claude now resolves to: $(command -v claude)"
-        warn "Open a fresh Terminal window so the PATH update applies globally."
-      else
-        err "Could still not find claude after PATH fix. Inspect: npm config get prefix"
-      fi
-    else
-      err "Could not locate claude after install. Run: npm config get prefix"
-      err "Then check that <prefix>/bin/claude exists and is on PATH."
-    fi
-  fi
+  INSTALLED_CLAUDE_CODE="yes"
+  verify_path claude
 else
   warn "Skipping Claude Code. Install later with:"
   warn "  npm install -g @anthropic-ai/claude-code"
@@ -283,6 +388,27 @@ if confirm "Install OpenClaw now?"; then
   warn "Email $CONTACT_EMAIL for the install command, then run it after this script finishes."
 else
   warn "Skipping OpenClaw."
+fi
+
+# === 11. Final PATH verification ===
+hd "Step 11: PATH verification"
+say "Confirming each installed tool is on PATH. If anything is missing,"
+say "it has been added to ~/.zprofile and exported for the current shell;"
+say "open a fresh Terminal window for the change to apply globally."
+say ""
+PATH_OK=1
+verify_path brew || PATH_OK=0
+verify_path git  || PATH_OK=0
+if [[ "$INSTALLED_CLAUDE_CODE" == "yes" ]]; then
+  verify_path node   || PATH_OK=0
+  verify_path npm    || PATH_OK=0
+  verify_path claude || PATH_OK=0
+fi
+if (( PATH_OK == 1 )); then
+  ok "Everything resolves cleanly."
+else
+  warn "Some tools could not be resolved. Read the messages above for the specific"
+  warn "command and where it should be located."
 fi
 
 # === Done ===
@@ -299,11 +425,15 @@ say "  cdcd    -> cd ~/claudeProjects/claudeDoctor"
 say "  cdocw   -> cd ~/claudeProjects/openClawDoctor"
 say "  cl      -> claude"
 say ""
-say "Chrome Remote Desktop: this Mac should now be reachable from any device"
-say "signed in to the agent's Google account, at $REMOTE_DESKTOP_URL"
+if [[ "$INSTALLED_TAILSCALE" == "yes" ]]; then
+  say "Chrome Remote Desktop: this Mac should be reachable from any device"
+  say "signed in to the agent's Google account, at $REMOTE_DESKTOP_URL"
+  say "Tailscale: SSH from any device signed in to your tailnet."
+fi
 say ""
 if command -v claude >/dev/null 2>&1; then
-  say "Next: open a new Terminal, type 'cdcp' to enter the workspace, then 'cl' to launch Claude Code."
+  say "Next: open a NEW Terminal window, type 'cdcp' to enter the workspace,"
+  say "then 'cl' to launch Claude Code."
 else
   say "Next: install Claude Code (re-run this script and answer Y to step 9) when you are ready."
 fi
