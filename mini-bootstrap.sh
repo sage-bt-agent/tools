@@ -456,7 +456,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-ack "Shall we proceed, sir?" || { warn "As you wish, sir. Standing down."; exit 0; }
+confirm "Shall we proceed, sir?" || { warn "As you wish, sir. Standing down."; exit 0; }
 
 # === 1. Homebrew (auto-installs Xcode CLT as a dep) ===
 hd "Step 1: Homebrew"
@@ -1191,7 +1191,22 @@ say "we set up in step 9), then run 'openclaw onboard --install-daemon'"
 say "to register the background service. Config lives at ~/.openclaw/."
 say ""
 
-if confirm "Shall I install OpenClaw, sir? (required for agent building)"; then
+say ""
+say "${BOLD}Before we proceed, sir, please confirm you understand:${NC}"
+say ""
+say "  - OpenClaw installs a background service (a 'daemon') that stays"
+say "    running on this Mac, even when no Terminal window is open."
+say "  - After install, the wizard 'openclaw onboard --install-daemon'"
+say "    runs to finish setup. ${BOLD}I am NOT going to launch that wizard"
+say "    automatically${NC} because it can drop you into a terminal UI that"
+say "    is hard to escape without prior knowledge. You will run it"
+say "    yourself when you have your LLM credentials ready."
+say "  - If you ever need to remove OpenClaw, the steps are:"
+say "      npm uninstall -g openclaw"
+say "      launchctl bootout gui/\$(id -u) ~/Library/LaunchAgents/ai.openclaw.gateway.plist"
+say ""
+
+if ack "Have I made this clear, and shall we proceed with the OpenClaw install?"; then
   if ! command -v node >/dev/null 2>&1; then
     err "Node is not installed. Re-run this script and answer Y to step 9 first."
     warn "Skipping OpenClaw."
