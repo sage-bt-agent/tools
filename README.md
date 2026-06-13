@@ -97,3 +97,65 @@ TOTAL: $5,925.65 ...
 --top-sessions N   Top N most expensive sessions across all projects.
 --csv              Per-message CSV dump to stdout (with both UTC + local timestamps).
 ```
+
+## cc-session-handoff
+
+Parses a Claude Code session JSONL and writes a `HANDOFF.md` summary so a fresh session can pick up where a giant session left off. Built for sessions in the 50-100 MB range that crash `claude --continue` on load - the window opens, claude tries to parse the huge JSONL, exits, and tmux drops you back to where you were. Looks like nothing happened.
+
+Requires `jq`. Pure bash otherwise.
+
+### Quick run (no install)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/cc-session-handoff \
+  | bash -s -- ~/.claude/projects/-home-you-GitHub-some-project/<session-id>.jsonl \
+  > ~/GitHub/some-project/HANDOFF.md
+```
+
+### Save locally for repeated use
+
+```bash
+mkdir -p ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/cc-session-handoff \
+  -o ~/.local/bin/cc-session-handoff
+chmod +x ~/.local/bin/cc-session-handoff
+```
+
+Then:
+
+```bash
+cc-session-handoff <session.jsonl> [project-name] > HANDOFF.md
+```
+
+### What the HANDOFF.md contains
+
+Seven sections, designed for a fresh CC session to read and continue from:
+
+1. **Initial Setup** - first 5 user prompts (what the session was originally for)
+2. **Most Recent Direction** - last 10 user prompts (current intent)
+3. **Standing Loop** - top 20 most-repeated user prompts (catches `/loop`-style or cron-style sessions)
+4. **Files Touched** - every `Write`/`Edit` tool call target, deduped
+5. **Last 20 Bash Commands** - recent shell activity for state context
+6. **Final Assistant Message** - where the conversation was when it crashed
+7. **How to Pick Up** - instructions for opening a fresh session
+
+Recommended next step after running it: move the giant `.jsonl` to `archive/` next to it so `claude --continue` falls back to a smaller (or no) prior session, then launch a fresh session pointed at `HANDOFF.md`.
+
+```bash
+# Archive the offender
+mkdir -p ~/.claude/projects/<encoded>/archive
+mv ~/.claude/projects/<encoded>/<big-session>.jsonl ~/.claude/projects/<encoded>/archive/
+
+# New CC session reads the handoff
+cd ~/GitHub/<project>
+claude "Read HANDOFF.md and continue from where the previous session was."
+```
+
+### Find candidates
+
+```bash
+find ~/.claude/projects -name "*.jsonl" -printf "%s %p\n" | sort -rn | head -10 | \
+  awk '{ printf "  %s MB - %s\n", int($1/1024/1024), $2 }'
+```
+
+Anything over ~70 MB is a candidate. Smaller sessions usually load fine.

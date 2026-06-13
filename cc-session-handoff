@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# cc-session-handoff <session-jsonl> [project-name]
+#
+# Parses a Claude Code session JSONL and writes a HANDOFF.md snapshot
+# that a fresh CC session can read instead of trying to `--continue`
+# the giant raw file. Designed for sessions in the 50-100 MB range that
+# crash --continue on load.
+#
+# Extracts:
+#   - First 5 real user prompts (initial setup/goal)
+#   - Last 10 real user prompts (most recent direction)
+#   - Top 20 unique user prompts by frequency (the "standing loop")
+#   - Files touched (Write/Edit tool calls)
+#   - Last 20 Bash commands (recent state of automation)
+#   - Final assistant message (where the conversation was when it died)
+#
+# Writes to stdout. Use:
+#   cc-session-handoff path/to/session.jsonl > HANDOFF.md
+
+# Intentionally NOT using pipefail - jq | grep | head pipelines often have
+# a "non-zero by design" stage (head closes the pipe, grep returns 1 on
+# no-match) which would otherwise kill the script mid-document.
+set -uo pipefail
+set +e
+
+JSONL="${1:?usage: cc-session-handoff <session.jsonl> [project-name]}"
+PROJECT="${2:-$(basename "$(dirname "$JSONL")")}"
+
+if [ ! -f "$JSONL" ]; then
+    echo "session file not found: $JSONL" >&2
+    exit 1
+fi
+
+SIZE_MB=$(($(stat -c%s "$JSONL") / 1024 / 1024))
+LINES=$(wc -l < "$JSONL")
+
+cat <<HEAD
+# Claude Code Session Handoff
+
+> Generated from \`$(basename "$JSONL")\` (${SIZE_MB} MB / ${LINES} entries) on $(date -u +"%Y-%m-%dT%H:%M:%SZ").
+> The raw session file was too big for \`claude --continue\` to load.
+> This document is a parsed snapshot - point a fresh CC session at it.
+
+**Project:** \`$PROJECT\`
+**Source session:** \`$JSONL\`
+
+---
+
+HEAD
+
+# Helper: extract text from a user message (skip tool_result wrappers)
+extract_user_text() {
+    jq -c 'select(.type == "user")' "$JSONL" 2>/dev/null | \
+        jq -r '.message.content as $c |
+            if ($c | type) == "string" then $c
+            elif ($c | type) == "array" then
+                ($c | map(select(.type == "text") | .text) | join("\n"))
+            else empty end' 2>/dev/null | \
+        grep -v '^$' | grep -v '^\[' || true
+}
+
+# Helper: extract assistant text
+extract_asst_text() {
+    jq -c 'select(.type == "assistant")' "$JSONL" 2>/dev/null | \
+        jq -r '.message.content // [] | map(select(.type == "text") | .text) | join("\n")' 2>/dev/null | \
+        grep -v '^$' || true
+}
+
+echo "## Initial Setup (first 5 user prompts)"
+echo ""
+extract_user_text | head -5 | nl -ba -w2 -s'. ' | sed 's/^/  /'
+echo ""
+
+echo "## Most Recent Direction (last 10 user prompts)"
+echo ""
+extract_user_text | tail -10 | nl -ba -w2 -s'. ' | sed 's/^/  /'
+echo ""
+
+echo "## Standing Loop (top 20 most-repeated user prompts)"
+echo ""
+extract_user_text | sort | uniq -c | sort -rn | head -20 | awk '
+    {
+        count = $1
+        $1 = ""
+        sub(/^[[:space:]]+/, "", $0)
+        if (length($0) > 200) $0 = substr($0, 1, 200) "..."
+        printf "  - **[%d×]** %s\n", count, $0
+    }
+'
+echo ""
+
+echo "## Files Touched (Write/Edit tool calls)"
+echo ""
+jq -c 'select(.type == "assistant") | .message.content // [] | .[]? |
+    select(.type == "tool_use" and (.name == "Write" or .name == "Edit")) |
+    .input.file_path // empty' "$JSONL" 2>/dev/null | \
+    tr -d '"' | sort -u | head -50 | sed 's/^/  - /' || echo "  (none)"
+echo ""
+
+echo "## Last 20 Bash Commands"
+echo ""
+jq -c 'select(.type == "assistant") | .message.content // [] | .[]? |
+    select(.type == "tool_use" and .name == "Bash") |
+    .input.command // empty' "$JSONL" 2>/dev/null | \
+    tr -d '"' | tail -20 | nl -ba -w2 -s'. ' | sed 's/^/  /' || echo "  (none)"
+echo ""
+
+echo "## Final Assistant Message"
+echo ""
+extract_asst_text | tail -1 | head -c 2000 | sed 's/^/  > /'
+echo ""
+echo ""
+
+cat <<TAIL
+---
+
+## How to Pick Up
+
+The original session file lives at \`$JSONL\` (archived alongside if it was moved).
+Open a fresh CC session in this project folder. Tell Claude:
+
+> Read HANDOFF.md, then continue from the last user prompt above.
+> Use the standing loop prompt if no new instruction arrives.
+
+If you need the full raw history for one specific question, you can grep
+the archived JSONL directly - just don't \`--continue\` it again.
+TAIL
