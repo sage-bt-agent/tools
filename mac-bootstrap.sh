@@ -17,7 +17,7 @@
 #  12. Headless test instructions (run after script exits)
 #
 # Usage on a fresh Mac Terminal:
-#   bash <(curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/mini-bootstrap.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/mac-bootstrap.sh)
 #
 # Idempotent: re-running skips anything already in place.
 # Reads from /dev/tty so prompts work even when piped from curl.
@@ -381,7 +381,7 @@ verify_path() {
   dir="$(dirname "$found")"
   if ! grep -qF "$dir" "$HOME/.zprofile" 2>/dev/null; then
     {
-      printf '\n# %s PATH (added by mini-bootstrap.sh)\n' "$cmd"
+      printf '\n# %s PATH (added by mac-bootstrap.sh)\n' "$cmd"
       printf 'export PATH="%s:$PATH"\n' "$dir"
     } >> "$HOME/.zprofile"
   fi

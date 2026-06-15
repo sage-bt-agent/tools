@@ -22,7 +22,7 @@
 #  12. Done
 #
 # Usage on a fresh WSL Ubuntu terminal:
-#   bash <(curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/mini-bootstrap-wsl.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/iamfoehammer/tools/main/wsl-bootstrap.sh)
 #
 # Idempotent: re-running skips anything already in place.
 # Reads from /dev/tty so prompts work even when piped from curl.
@@ -448,7 +448,7 @@ verify_path() {
   dir="$(dirname "$found")"
   if ! grep -qF "$dir" "$HOME/.profile" 2>/dev/null; then
     {
-      printf '\n# %s PATH (added by mini-bootstrap-wsl.sh)\n' "$cmd"
+      printf '\n# %s PATH (added by wsl-bootstrap.sh)\n' "$cmd"
       printf 'export PATH="%s:$PATH"\n' "$dir"
     } >> "$HOME/.profile"
   fi
@@ -475,7 +475,7 @@ say ""
 # Detect OS. WSL is Linux + 'microsoft' in /proc/version.
 OS_KIND="$(uname -s)"
 if [[ "$OS_KIND" == "Darwin" ]]; then
-  err "This is the WSL / Ubuntu bootstrap, sir. For macOS, use mini-bootstrap.sh instead."
+  err "This is the WSL / Ubuntu bootstrap, sir. For macOS, use mac-bootstrap.sh instead."
   exit 1
 fi
 if [[ "$OS_KIND" != "Linux" ]]; then
