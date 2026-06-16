@@ -1153,7 +1153,13 @@ if confirm "Shall I install Tailscale, sir? (required for agent building)"; then
     say "install; please type your Linux user password if prompted."
     say ""
     sub_begin "tailscale install.sh"
-    curl -fsSL https://tailscale.com/install.sh | sh </dev/tty
+    # Download to a temp file then run it. Do NOT pipe curl into 'sh </dev/tty':
+    # the </dev/tty redirect overrides the pipe, so sh would ignore the
+    # downloaded script and become an interactive shell reading the terminal.
+    TS_INSTALL="$(mktemp)"
+    curl -fsSL https://tailscale.com/install.sh -o "$TS_INSTALL"
+    sh "$TS_INSTALL" </dev/tty
+    rm -f "$TS_INSTALL"
     sub_end "tailscale install.sh"
     ok "Installed Tailscale."
   fi
@@ -1271,7 +1277,15 @@ if confirm "Shall I install Claude Code, sir? (required for agent building)"; th
     say "prompted."
     say ""
     sub_begin "NodeSource setup_22.x"
-    curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - </dev/tty
+    # Download to a temp file then run it. Do NOT pipe curl into
+    # 'sudo -E bash - </dev/tty': the </dev/tty redirect overrides the pipe,
+    # so bash ignores the downloaded script and drops into an interactive
+    # root shell reading the terminal. Running from a file keeps stdin
+    # (/dev/tty) free for the sudo password prompt.
+    NODE_SETUP="$(mktemp)"
+    curl -fsSL https://deb.nodesource.com/setup_22.x -o "$NODE_SETUP"
+    sudo -E bash "$NODE_SETUP" </dev/tty
+    rm -f "$NODE_SETUP"
     sub_end "NodeSource setup_22.x"
     sub_begin "sudo apt-get install nodejs"
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs </dev/tty
